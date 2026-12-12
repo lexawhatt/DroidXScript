@@ -304,11 +304,10 @@ class MainActivity : ComponentActivity() {
     private fun handleExportProjectZipUri(uri: Uri) {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
-                val out = contentResolver.openOutputStream(uri, "w")
-                    ?: contentResolver.openOutputStream(uri)
-                    ?: throw IllegalStateException("Unable to open destination ZIP")
-                out.use { stream ->
-                    mainViewModel.exportProjectArchiveToStream(stream)
+                mainViewModel.exportProjectArchive {
+                    contentResolver.openOutputStream(uri, "wt")
+                        ?: contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Unable to open destination ZIP")
                 }
             }.onSuccess { projectName ->
                 mainViewModel.setFeedbackMessage("Exported project '$projectName' archive")
