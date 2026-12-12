@@ -2,6 +2,16 @@
 
 Baseline is upstream v0.6.0-beta (`0510434`). Each section describes observed behavior or a code path, the change, and a way to check it. Test results are recorded separately below.
 
+[Open the screenshot gallery](docs/review/evidence/README.md) for full-size keyboard, file browser, diagnostic and ADB comparisons.
+
+## Console output after Stop
+
+**Before.** The console could show `IsolateTerminated` after reporting a successful stop and a ready replacement session. The same stale error reached the Rust client. The old execution logged its result before checking which isolate was active.
+
+**After.** The session checks the isolate generation before logging a result. The original caller still receives the result. A real JavaScript error from the new execution remains visible.
+
+**Check.** The extended `ReviewTerminalTest` failed on `37a6814` with both the stale termination error and the deliberate JavaScript failure. With `ff60e0a`, only the deliberate failure remained. The full set of nine targeted device tests and all 126 JVM tests passed. See the [phone comparison](docs/review/evidence/README.md#stop-on-the-phone) and [terminal comparison](docs/review/evidence/README.md#stop-in-the-terminal).
+
 ## Local HTTP server
 
 **Before.** Body accounting added two signed integers before checking the limit. The trailer reader had no combined budget and accepted an incomplete ending. The line reader discarded stray carriage returns.
