@@ -127,6 +127,10 @@ See the documentation in `docs/`:
   - `droidx.android.getContext()`, `getActivity()`, `getSystemService(name, options?)`, `newInstance(...)`, `invokeStatic(...)`, `invoke(...)`, `getStaticField(...)`, `getField(...)`, `setStaticField(...)`, `setField(...)`, `newArray(...)`, `arrayLength(...)`, `arrayGet(...)`, `arraySet(...)`, `arrayToBase64(...)`, `createCallback(...)`, `createBroadcastReceiver(...)`, `createNetworkCallback(...)`, `release(handle)`, `releaseAll()`, `describe(handle)`, `class(className)`, and `typed(typeName, value)`.
   - Handle and class proxies guard `then`/`catch`/`finally`/`toJSON`/`Symbol` properties against `await` thenable traps, expose `$handle`, `$className`, `$callbackId`, `$release()`, `$get(field)`, `$set(field, value)`, `$invoke(...)`, and `$describe()`, and format in `console.log` as `[NativeObject <className>#<handleId>]`.
 
+## Optional Rust editor core
+
+The standard build keeps Kotlin search and highlighting. For the experimental ARM64 debug build, see [build instructions, compatibility checks and measurements](BEFORE_AFTER.md).
+
 ## Technology Stack
 
 - Kotlin (`2.0.21`)
