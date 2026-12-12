@@ -8,8 +8,8 @@ import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -70,6 +70,7 @@ class ExecutionLogStore(
     private val maxRunsPerProject: Int = DEFAULT_MAX_RUNS_PER_PROJECT,
     private val maxLogBytesPerRun: Int = DEFAULT_MAX_LOG_BYTES_PER_RUN,
 ) {
+    private val truncationMarker = "[SYSTEM] Log truncated\n".toByteArray(Charsets.UTF_8)
     private val projectLocks = ConcurrentHashMap<String, Any>()
     private val truncatedRuns = ConcurrentHashMap.newKeySet<String>()
 
@@ -211,18 +212,18 @@ class ExecutionLogStore(
         val file = File(logsDir, "$runId.log")
         val key = truncateKey(projectId, runId)
         if (key in truncatedRuns) return
-        val lineBytes = (line + "\n").toByteArray(Charsets.UTF_8)
-        val currentSize = if (file.exists()) file.length() else 0L
-        if (currentSize + lineBytes.size > maxLogBytesPerRun) {
+        val remaining = maxLogBytesPerRun - file.length()
+        // Keep room for a complete marker and never split a UTF-8 sequence.
+        val budget = remaining - truncationMarker.size
+        val bytes = if (line.length < budget) (line + "\n").toByteArray(Charsets.UTF_8) else null
+        val truncated = bytes == null || bytes.size > budget
+        if (truncated && remaining < truncationMarker.size) {
             truncatedRuns.add(key)
-            val marker = "[SYSTEM] --- Log truncated at ${maxLogBytesPerRun / 1024} KiB limit ---\n"
-            runCatching {
-                FileOutputStream(file, true).use { it.write(marker.toByteArray(Charsets.UTF_8)) }
-            }
             return
         }
         runCatching {
-            FileOutputStream(file, true).use { it.write(lineBytes) }
+            FileOutputStream(file, true).use { it.write(if (truncated) truncationMarker else bytes) }
+            if (truncated) truncatedRuns.add(key)
         }
     }
 
@@ -235,7 +236,7 @@ class ExecutionLogStore(
             val out = ArrayList<ExecutionRunSummary>(arr.length())
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
-                out.add(ExecutionRunSummary.fromJson(obj))
+                runCatching { ExecutionRunSummary.fromJson(obj) }.getOrNull()?.let(out::add)
             }
             out
         }.getOrDefault(emptyList())
@@ -278,12 +279,11 @@ class ExecutionLogStore(
     }
 
     private fun formatLine(level: String, message: String): String {
-        val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
-        val ts = fmt.format(Date())
+        val ts = LocalTime.now().format(LOG_TIME)
         return "[$ts] [$level] $message"
     }
 
-    private fun sanitizeId(raw: String): String = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private fun sanitizeId(raw: String): String = raw.replace(UNSAFE_ID_CHAR, "_")
         .ifBlank { "run" }
         .take(64)
 
@@ -293,6 +293,8 @@ class ExecutionLogStore(
         const val RUNS_FILE_NAME = "runs.json"
         const val DEFAULT_MAX_RUNS_PER_PROJECT = 30
         const val DEFAULT_MAX_LOG_BYTES_PER_RUN = 128 * 1024
+        private val LOG_TIME = DateTimeFormatter.ofPattern("HH:mm:ss.SSS", Locale.US)
+        private val UNSAFE_ID_CHAR = Regex("[^A-Za-z0-9._-]")
         private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
     }
 }

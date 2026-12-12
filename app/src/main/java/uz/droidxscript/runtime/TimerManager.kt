@@ -48,11 +48,11 @@ class TimerManager(
         if (delayMs < 0 || delayMs > maxTimerDelayMs) {
             throw IllegalArgumentException("Timeout delay must be between 0 and $maxTimerDelayMs ms")
         }
-        if (isCancelled()) return
+        if (!scope.isActive || isCancelled()) return
         val sessionTimers = sessions.computeIfAbsent(sessionId) { ConcurrentHashMap() }
         val jobToStart: Job
         synchronized(sessionTimers) {
-            if (isCancelled()) return
+            if (isCancelled() || sessions[sessionId] !== sessionTimers || !scope.isActive) return
             if (!sessionTimers.containsKey(timerId) && sessionTimers.size >= maxTimersPerSession) {
                 throw TimerLimitExceededException(
                     "Active timer limit ($maxTimersPerSession) exceeded for session '$sessionId'"
@@ -65,8 +65,10 @@ class TimerManager(
                     if (delayMs > 0L) {
                         delay(delayMs)
                     }
-                    if (isActive && !isCancelled()) {
+                    // Only the job that still owns this ID may dispatch a callback.
+                    if (isActive && !isCancelled() && sessions[sessionId] === sessionTimers &&
                         sessionTimers.remove(timerId, job)
+                    ) {
                         onFire()
                     }
                 } finally {
@@ -89,12 +91,12 @@ class TimerManager(
         if (intervalMs < 0 || intervalMs > maxTimerDelayMs) {
             throw IllegalArgumentException("Interval must be between 0 and $maxTimerDelayMs ms")
         }
-        if (isCancelled()) return
+        if (!scope.isActive || isCancelled()) return
         val effectiveInterval = maxOf(intervalMs, minIntervalMs)
         val sessionTimers = sessions.computeIfAbsent(sessionId) { ConcurrentHashMap() }
         val jobToStart: Job
         synchronized(sessionTimers) {
-            if (isCancelled()) return
+            if (isCancelled() || sessions[sessionId] !== sessionTimers || !scope.isActive) return
             if (!sessionTimers.containsKey(timerId) && sessionTimers.size >= maxTimersPerSession) {
                 throw TimerLimitExceededException(
                     "Active timer limit ($maxTimersPerSession) exceeded for session '$sessionId'"
@@ -106,7 +108,9 @@ class TimerManager(
                 try {
                     while (isActive && !isCancelled()) {
                         delay(effectiveInterval)
-                        if (isActive && !isCancelled()) {
+                        if (isActive && !isCancelled() && sessions[sessionId] === sessionTimers &&
+                            sessionTimers[timerId] === job
+                        ) {
                             onFire()
                         }
                     }

@@ -71,4 +71,30 @@ class ExecutionLogStoreTest {
         assertTrue(store.listRuns("proj1").isEmpty())
         assertTrue(store.readRunLog("proj1", "run-4").isEmpty())
     }
+
+    @Test
+    fun markerAndMultibyteTextFitInsideByteLimit() {
+        val base = tempFolder.newFolder("bounded")
+        for (limit in listOf(0, 8, 24, 128, 512)) {
+            val store = ExecutionLogStore(base, maxLogBytesPerRun = limit)
+            val id = "run-$limit"
+            repeat(20) { store.appendLine("p", id, "LOG", "🚀".repeat(7)) }
+            val log = store.readRunLog("p", id)
+            assertTrue(log.toByteArray().size <= limit)
+            assertTrue('\uFFFD' !in log)
+            if (limit >= 24) assertEquals(1, log.lines().count { "Log truncated" in it })
+        }
+    }
+
+    @Test
+    fun malformedSummaryDoesNotHideOtherRuns() {
+        val base = tempFolder.newFolder("recover")
+        val store = ExecutionLogStore(base)
+        store.startRun("p", "Demo", "main.js", "run1", ExecutionTrigger.INTERACTIVE)
+        val file = base.resolve("projects/p/logs/runs.json")
+        val json = org.json.JSONObject(file.readText())
+        json.getJSONArray("runs").put(org.json.JSONObject())
+        file.writeText(json.toString())
+        assertEquals(listOf("run1"), store.listRuns("p").map { it.runId })
+    }
 }
