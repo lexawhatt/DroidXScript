@@ -1,0 +1,60 @@
+name: Android and Rust checks
+
+on:
+  pull_request:
+  push:
+    branches: [master, review/ci, improve/review-integration]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+      - name: Test and assemble debug APKs
+        run: ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Compile the isolated review variant when available
+        if: hashFiles('app/src/review/**') != ''
+        run: ./gradlew --no-daemon --max-workers=2 -PdroidxReview=true :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Store test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: jvm-reports
+          path: app/build/reports/tests/testDebugUnitTest/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Rust tools when available
+        shell: bash
+        run: |
+          for manifest in native/editor-search/Cargo.toml tools/droidx/Cargo.toml; do
+            if [[ -f "$manifest" ]]; then
+              cargo fmt --manifest-path "$manifest" --check
+              cargo test --locked --manifest-path "$manifest"
+              cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+            fi
+          done
