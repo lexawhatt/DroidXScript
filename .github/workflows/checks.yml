@@ -59,3 +59,8 @@ jobs:
               cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
             fi
           done
+      - name: Check terminal exit without an attached phone
+        if: hashFiles('tools/droidx/tests/terminal.py') != ''
+        run: |
+          cargo build --locked --manifest-path tools/droidx/Cargo.toml
+          python3 tools/droidx/tests/terminal.py tools/droidx/target/debug/droidx
