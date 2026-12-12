@@ -14,6 +14,18 @@ Baseline is upstream v0.6.0-beta (`0510434`). Each section describes observed be
 
 A future `droidx tui` could list ADB devices, tail run logs and start or stop scripts. Keep the transport separate from the UI so Termux can use the same client. Require explicit device approval and a scoped local connection. No control service or LAN listener is added here.
 
+## JavaScript assistance
+
+**Before.** The editor offered syntax colors and fixed symbol keys. Finding a misspelled bridge call generally meant executing the file and looking through the console.
+
+**After.** Type two letters of a global or local declaration, or a dot after a supported object. The accessory row offers completions and call signatures. A question mark marks an optional argument. Tap **Keys** for punctuation or **Undo** to revert an insertion. The editor preserves existing call arguments. The catalog covers the 18 public DroidX namespaces and `droidx.require`. A JVM test compares the exported member names against the assembled bootstrap.
+
+![Completing a battery query on the review phone](docs/review/editor-assistance.png)
+
+**Check.** Enter `const level = await droidx.device.getB`, select `getBattery()`, undo, then enter `atery()`. Tap the issue count and the message to return to the misspelled call. The compact panel test checks that suggestions leave the code viewport height unchanged.
+
+**Limits.** Checks run locally after a 140 ms pause, without evaluating the script. They cover delimiters, strings, block comments, empty assignments in declarations and direct DroidX calls. Results are advisory. This lightweight scan treats templates as strings, recognizes common regular expressions and does not resolve scope or dynamically computed properties. It lists up to 12 findings. Files over the existing 50,000 UTF-16 unit highlighting threshold retain editing and runtime error navigation without live assistance.
+
 ## Editor viewport and navigation
 
 **Before.** The reference screenshot shows rows 1–4 and part of row 5 while the toolbar says `Ln 7:6`. The outer scroll containers had no explicit caret tracking on resize. The horizontal container measured its minimum width inside an unbounded scrolling area. The file strip and console preview took up space while typing.
@@ -101,6 +113,6 @@ Both tests set the selection to line 7, column 6 and check its rectangle against
 
 ## Combined verification
 
-- Both the Kotlin-only and ARM64 Rust review builds produced debug and test APKs. The JVM suite passed all 121 tests with no skips.
-- The ARM64 review APK passed seven targeted Compose tests on Android 13, including real keyboard visibility, both compact layouts, nested file creation, recursive search and undo. The existing `fileManagerTab_createsFiltersAndOpensFileInEditor` test also passed.
+- Both the Kotlin-only and ARM64 Rust review builds produced debug and test APKs. With JavaScript assistance, the ARM64 build passed all 126 JVM tests with no skips.
+- The ARM64 review APK passed eight targeted Compose tests on Android 13, including real keyboard visibility, both compact layouts, nested file creation, recursive search and undo. The existing `fileManagerTab_createsFiltersAndOpensFileInEditor` test also passed.
 - Rust unit tests, Clippy and standalone ART benchmark results are recorded above. The Android build used Clang and API 26 linker files from NDK r27c. Only the debug variants and selected device cases were checked. No release signing or full instrumentation run was performed.

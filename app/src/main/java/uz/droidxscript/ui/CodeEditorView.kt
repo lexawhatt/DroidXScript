@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -57,6 +58,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import uz.droidxscript.projects.ProjectRepository
 
@@ -160,6 +162,30 @@ fun CodeEditorView(
 
     // Discard stale results immediately, even if a previous search is still running.
     val text = fieldValue.text
+    var focused by remember(fileKey) { mutableStateOf(false) }
+    val analysis = if (isJavaScriptFile && text.length <= MAX_HIGHLIGHT_CHARS) {
+        key(fileKey, text) {
+            val current by produceState<JsAssistance?>(null) {
+                delay(140)
+                value = withContext(Dispatchers.Default) { JsAssistance(text) }
+            }
+            current
+        }
+    } else null
+    val issues = analysis?.issues.orEmpty()
+    val highlightedLine = if (!isJavaScriptFile) null else errorLine
+        ?: issues.firstOrNull()?.let { lines.position(it.offset).first }
+    var showChecks by remember(fileKey) { mutableStateOf(false) }
+    if (showChecks) {
+        EditorChecks(issues, lines, text.length > MAX_HIGHLIGHT_CHARS, analysis == null,
+            onClose = { showChecks = false },
+            onJump = { offset ->
+                fieldValue = fieldValue.copy(selection = TextRange(offset), composition = null)
+                showChecks = false
+            },
+        )
+    }
+
     val matches = if (!showFindReplace || findQuery.isEmpty()) IntArray(0) else {
         val query = findQuery
         val exact = caseSensitive
@@ -494,7 +520,7 @@ fun CodeEditorView(
                     LineNumberGutter(
                         lineCount = lineCount,
                         currentLine = cursorLine,
-                        errorLine = if (isJavaScriptFile) errorLine else null,
+                        errorLine = highlightedLine,
                         modifier = Modifier.heightIn(min = minViewportHeight),
                     )
 
@@ -516,10 +542,10 @@ fun CodeEditorView(
                             onTextLayout = { layout = it },
                             textStyle = codeTextStyle,
                             cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            visualTransformation = remember(isDark, errorLine, isJavaScriptFile) {
+                            visualTransformation = remember(isDark, highlightedLine, isJavaScriptFile) {
                                 JsSyntaxVisualTransformation(
                                     isDark = isDark,
-                                    errorLine = if (isJavaScriptFile) errorLine else null,
+                                    errorLine = highlightedLine,
                                     enabled = isJavaScriptFile,
                                 )
                             },
@@ -542,6 +568,7 @@ fun CodeEditorView(
                                 }
                             },
                             modifier = Modifier
+                                .onFocusChanged { focused = it.hasFocus }
                                 .horizontalScroll(hScroll)
                                 .widthIn(min = minAreaWidth)
                                 .heightIn(min = minViewportHeight)
@@ -552,31 +579,119 @@ fun CodeEditorView(
             }
         }
 
-        // Quick Symbol Accessory Bar
+        EditorAccessoryBar(
+            assistance = analysis.takeIf { focused && fieldValue.selection.collapsed && !showFindReplace },
+            cursor = fieldValue.selection.end,
+            issues = issues.size,
+            checksEnabled = isJavaScriptFile,
+            onCheck = { showChecks = true },
+            onComplete = { suggestion ->
+                if (fieldValue.text == text) {
+                    val (updated, cursor) = suggestion.apply(text)
+                    updateFromUserEdit(TextFieldValue(updated, TextRange(cursor)), applyIndent = false)
+                }
+            },
+            onSymbol = ::insertSymbol,
+        )
+    }
+}
+
+@Composable
+private fun EditorChecks(
+    issues: List<JsIssue>,
+    lines: EditorLines,
+    overLimit: Boolean,
+    pending: Boolean,
+    onClose: () -> Unit,
+    onJump: (Int) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("JavaScript checks") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                when {
+                    overLimit -> Text("Checks and suggestions are available up to 50,000 UTF-16 units.")
+                    pending -> Text("Checking…")
+                    issues.isEmpty() -> Text("No issues found by the basic checks for delimiters, strings and DroidX calls.")
+                    else -> issues.forEach { issue ->
+                        val (line, column) = lines.position(issue.offset)
+                        TextButton(onClick = { onJump(issue.offset) }, modifier = Modifier.testTag("issue_${issue.offset}")) {
+                            Text("Ln $line:$column  ${issue.message}", modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun EditorAccessoryBar(
+    assistance: JsAssistance?,
+    cursor: Int,
+    issues: Int,
+    checksEnabled: Boolean,
+    onCheck: () -> Unit,
+    onComplete: (Completion) -> Unit,
+    onSymbol: (QuickSymbol) -> Unit,
+) {
+    var dismissed by remember(assistance, cursor) { mutableStateOf(false) }
+    val options = remember(assistance, cursor) { assistance?.completions(cursor).orEmpty() }
+    val hint = remember(assistance, cursor) { assistance?.callHint(cursor) }
+    val suggest = !dismissed && (options.isNotEmpty() || hint != null)
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag("editor_symbol_bar"),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (checksEnabled) {
+            AccessoryKey(if (issues > 0) "! $issues" else "Check", onCheck, "editor_checks", error = issues > 0)
+        }
+        if (suggest) AccessoryKey("Keys", { dismissed = true }, "editor_hide_suggestions")
+        val scroll = if (suggest) key(assistance, cursor) { rememberScrollState() } else rememberScrollState()
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .testTag("editor_symbol_bar"),
+            Modifier.weight(1f).horizontalScroll(scroll),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            QUICK_SYMBOLS.forEach { sym ->
-                Surface(
-                    onClick = { insertSymbol(sym) },
-                    tonalElevation = 2.dp,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        text = sym.label,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    )
+            if (suggest && options.isNotEmpty()) {
+                options.forEach { option ->
+                    AccessoryKey(option.signature, { onComplete(option) }, "complete_${option.name}", accent = true)
                 }
+            } else {
+                if (suggest && hint != null) {
+                    Text(hint, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                QUICK_SYMBOLS.forEach { sym -> AccessoryKey(sym.label, { onSymbol(sym) }, "symbol_${sym.label}") }
             }
         }
+    }
+}
+
+@Composable
+private fun AccessoryKey(label: String, click: () -> Unit, tag: String, error: Boolean = false, accent: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.testTag(tag),
+        onClick = click,
+        color = when {
+            error -> colors.errorContainer
+            accent -> colors.secondaryContainer
+            else -> colors.surface
+        },
+        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(6.dp),
+    ) {
+        Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+        )
     }
 }
 

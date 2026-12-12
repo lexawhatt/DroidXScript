@@ -5,6 +5,7 @@ All notable changes to **DroidXScript** are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Complete JavaScript names and DroidX calls, view argument hints and jump to basic diagnostics while editing.
 - Browse project folders, search descendants, sort files and create new files in the current folder.
 - Jump to a line from the editor position indicator or jump directly to a reported error.
 - Pause console following, build a separate review APK and optionally enable Rust search in ARM64 debug builds.
