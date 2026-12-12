@@ -3,6 +3,7 @@ package uz.droidxscript.ui
 import android.view.ViewTreeObserver
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,9 +12,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -213,88 +220,88 @@ fun ProjectEditorTab(
             }
         }
 
+        var showActions by remember { mutableStateOf(false) }
+        val danger = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+        )
+        val actionPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+        val isEntry = workspaceState.activeFileArea == ProjectFileArea.SRC &&
+            workspaceState.activeFilePath == workspaceState.activeEntryPoint
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
-                onClick = onRunFileClick,
-                enabled = !isBusy,
-            ) {
-                val runLabel = if (
-                    workspaceState.activeFileArea == ProjectFileArea.SRC &&
-                    workspaceState.activeFilePath != workspaceState.activeEntryPoint &&
-                    workspaceState.isActiveFileTextEditable
-                ) "Run File" else "Run"
-                Text(runLabel)
-            }
-
-            if (workspaceState.activeFileArea != ProjectFileArea.SRC ||
-                workspaceState.activeFilePath != workspaceState.activeEntryPoint
-            ) {
-                OutlinedButton(
-                    onClick = onRunEntryClick,
+            if (snapshot.status == RuntimeStatus.EXECUTING) {
+                Button(
+                    onClick = onStopClick,
+                    colors = danger,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Stop") }
+            } else {
+                Button(
+                    onClick = onRunFileClick,
                     enabled = !isBusy,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Text("Run Entry")
+                    val runFile = !isEntry && workspaceState.activeFileArea == ProjectFileArea.SRC &&
+                        workspaceState.isActiveFileTextEditable
+                    Text(if (runFile) "Run File" else "Run")
                 }
             }
-
             OutlinedButton(
                 onClick = onSaveClick,
                 enabled = workspaceState.isActiveFileTextEditable && !workspaceState.isSwitching,
-            ) {
-                Text("Save")
-            }
+                contentPadding = actionPadding,
+                modifier = Modifier.weight(0.85f),
+            ) { Text("Save") }
 
+            val bgButton = Modifier.weight(1.1f).testTag("editor_run_bg_button")
             if (isRunningInBackground) {
                 Button(
                     onClick = onStopBackgroundClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier.testTag("editor_run_bg_button"),
-                ) {
-                    Text("Stop BG")
-                }
+                    colors = danger,
+                    contentPadding = actionPadding,
+                    modifier = bgButton,
+                ) { Text("Stop BG") }
             } else {
                 OutlinedButton(
                     onClick = onRunBackgroundClick,
                     enabled = !workspaceState.isSwitching,
-                    modifier = Modifier.testTag("editor_run_bg_button"),
-                ) {
-                    Text("Run BG")
-                }
+                    contentPadding = actionPadding,
+                    modifier = bgButton,
+                ) { Text("Run BG") }
             }
-
-            if (snapshot.capabilities.canStopIsolate || snapshot.status == RuntimeStatus.EXECUTING) {
-                Button(
-                    onClick = onStopClick,
-                    enabled = snapshot.status == RuntimeStatus.EXECUTING,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text("Stop")
+            Box {
+                IconButton(onClick = { showActions = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More editor actions")
                 }
-            }
-
-            OutlinedButton(
-                onClick = onResetClick,
-                enabled = !workspaceState.isSwitching,
-            ) {
-                Text(
-                    if (snapshot.status == RuntimeStatus.FAILED || snapshot.status == RuntimeStatus.TERMINATED) {
-                        "Restart"
-                    } else {
-                        "Reset"
+                DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                    if (!isEntry) {
+                        DropdownMenuItem(
+                            text = { Text("Run Entry") },
+                            enabled = !isBusy,
+                            onClick = {
+                                showActions = false
+                                onRunEntryClick()
+                            },
+                        )
                     }
-                )
+                    DropdownMenuItem(
+                        text = {
+                            val restart = snapshot.status == RuntimeStatus.FAILED || snapshot.status == RuntimeStatus.TERMINATED
+                            Text(if (restart) "Restart" else "Reset")
+                        },
+                        enabled = !workspaceState.isSwitching,
+                        onClick = {
+                            showActions = false
+                            onResetClick()
+                        },
+                    )
+                }
             }
         }
     }

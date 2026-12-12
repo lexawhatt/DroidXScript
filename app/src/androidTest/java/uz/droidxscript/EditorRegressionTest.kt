@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -51,7 +52,7 @@ class EditorRegressionTest {
         rule.onNodeWithTag("editor_jump_error").performScrollTo().performClick()
         rule.onNodeWithTag("editor_go_to_line").assertTextEquals("Ln 19:1")
         assertTrue(scroll() > after)
-        rule.onNodeWithTag("editor_go_to_line").performScrollTo().performClick()
+        rule.onNodeWithTag("editor_go_to_line").assertIsDisplayed().performClick()
         rule.onNodeWithTag("editor_line_input").performTextInput("1")
         rule.onNodeWithText("Go").performClick()
         rule.onNodeWithTag("editor_go_to_line").assertTextEquals("Ln 1:1")

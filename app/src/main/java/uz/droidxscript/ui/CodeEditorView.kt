@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -292,43 +293,69 @@ fun CodeEditorView(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        // Editor Header + Toolbar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = fileLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 4.dp),
-            )
-            TextButton(
-                onClick = ::performUndo,
-                enabled = undoStack.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("editor_undo_button"),
-            ) {
-                Text("Undo", fontSize = 12.sp)
-            }
-            TextButton(
-                onClick = ::performRedo,
-                enabled = redoStack.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("editor_redo_button"),
-            ) {
-                Text("Redo", fontSize = 12.sp)
-            }
-            TextButton(
-                onClick = { showFindReplace = !showFindReplace },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("editor_find_toggle"),
-            ) {
-                Text(if (showFindReplace) "Hide Find" else "Find", fontSize = 12.sp)
+        // Keep the position visible even when long paths or large text require scrolling.
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val labelWidth = maxWidth - 208.dp
+                val showLabel = labelWidth >= 58.dp * density.fontScale && errorLine == null
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (showLabel) {
+                        Text(
+                            text = if (labelWidth >= 88.dp * density.fontScale) fileLabel
+                            else fileLabel.substringBefore(" (data file").substringAfterLast('/'),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.widthIn(max = labelWidth),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(
+                        onClick = ::performUndo,
+                        enabled = undoStack.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("editor_undo_button"),
+                    ) {
+                        Text("Undo", fontSize = 12.sp)
+                    }
+                    TextButton(
+                        onClick = ::performRedo,
+                        enabled = redoStack.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("editor_redo_button"),
+                    ) {
+                        Text("Redo", fontSize = 12.sp)
+                    }
+                    TextButton(
+                        onClick = { showFindReplace = !showFindReplace },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("editor_find_toggle"),
+                    ) {
+                        Text(if (showFindReplace) "Hide Find" else "Find", fontSize = 12.sp)
+                    }
+                    if (isJavaScriptFile && errorLine != null) {
+                        Surface(
+                            onClick = { jumpTo(errorLine) },
+                            enabled = errorLine in 1..lineCount,
+                            modifier = Modifier.testTag("editor_jump_error"),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shape = RoundedCornerShape(6.dp),
+                        ) {
+                            Text(
+                                text = "Err Ln $errorLine",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                }
             }
             TextButton(
                 onClick = { jumpTarget = "" },
@@ -336,23 +363,6 @@ fun CodeEditorView(
                 modifier = Modifier.testTag("editor_go_to_line"),
             ) {
                 Text("Ln $cursorLine:$cursorCol", fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-            }
-            if (isJavaScriptFile && errorLine != null) {
-                Surface(
-                    onClick = { jumpTo(errorLine) },
-                    enabled = errorLine in 1..lineCount,
-                    modifier = Modifier.testTag("editor_jump_error"),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        text = "Err Ln $errorLine",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
             }
         }
 
