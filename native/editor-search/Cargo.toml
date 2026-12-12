@@ -1,0 +1,15 @@
+[package]
+name = "droidx-search"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = { version = "0.21.1", default-features = false }
+
+[profile.release]
+lto = "thin"
+strip = true

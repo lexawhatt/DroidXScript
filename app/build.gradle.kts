@@ -21,6 +21,11 @@ android {
         }
     }
 
+    if (providers.gradleProperty("droidxReview").orNull == "true") {
+        buildTypes.getByName("debug").applicationIdSuffix = ".review"
+        sourceSets.getByName("debug").res.srcDir("src/review/res")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -47,6 +52,18 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+}
+
+if (providers.gradleProperty("droidxRustSearch").orNull == "true") {
+    val libs = layout.buildDirectory.dir("generated/searchJni")
+    val buildSearch = tasks.register<Exec>("buildSearch") {
+        commandLine("bash", rootProject.file("tools/build-search.sh"), libs.get().asFile)
+        outputs.dir(libs)
+        // Cargo handles incremental compilation, including linker and toolchain changes.
+        outputs.upToDateWhen { false }
+    }
+    android.sourceSets.getByName("debug").jniLibs.srcDir(libs)
+    tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(buildSearch) }
 }
 
 dependencies {

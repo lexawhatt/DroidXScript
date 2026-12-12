@@ -1,5 +1,6 @@
 package uz.droidxscript.ui
 
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,14 +19,21 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import uz.droidxscript.projects.ProjectFileArea
 import uz.droidxscript.runtime.ConsoleEntry
 import uz.droidxscript.runtime.ConsoleLevel
@@ -58,55 +66,57 @@ fun ProjectEditorTab(
     modifier: Modifier = Modifier,
 ) {
     val isBusy = snapshot.status == RuntimeStatus.EXECUTING || workspaceState.isSwitching
-    val editableFiles = buildList {
-        addAll(workspaceState.srcFiles)
-        addAll(workspaceState.dataFiles.filter { it.isTextEditable })
+    val typing = workspaceState.isActiveFileTextEditable && isEditorKeyboardVisible()
+    val editableFiles = remember(workspaceState.srcFiles, workspaceState.dataFiles) {
+        workspaceState.srcFiles + workspaceState.dataFiles.filter { it.isTextEditable }
     }
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            editableFiles.forEach { file ->
-                val selected = file.area == workspaceState.activeFileArea &&
-                    file.relativePath == workspaceState.activeFilePath
-                val isEntry = file.area == ProjectFileArea.SRC &&
-                    file.relativePath == workspaceState.activeEntryPoint
-                val chipLabel = buildString {
-                    if (isEntry) append("\u2605 ")
-                    if (file.area == ProjectFileArea.DATA) append("data/")
-                    append(file.relativePath)
-                    if (selected && workspaceState.isDirty) append(" *")
-                }
-                FilterChip(
-                    selected = selected,
-                    onClick = { onOpenFile(file.area, file.relativePath) },
-                    enabled = !workspaceState.isSwitching,
-                    label = {
-                        Text(
-                            text = chipLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                        )
-                    },
-                )
-            }
-            OutlinedButton(
-                onClick = onNewFileClick,
-                enabled = !workspaceState.isSwitching,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("editor_add_file_button"),
+        if (!typing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("+ File")
+                editableFiles.forEach { file ->
+                    val selected = file.area == workspaceState.activeFileArea &&
+                        file.relativePath == workspaceState.activeFilePath
+                    val isEntry = file.area == ProjectFileArea.SRC &&
+                        file.relativePath == workspaceState.activeEntryPoint
+                    val chipLabel = buildString {
+                        if (isEntry) append("\u2605 ")
+                        if (file.area == ProjectFileArea.DATA) append("data/")
+                        append(file.relativePath)
+                        if (selected && workspaceState.isDirty) append(" *")
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onOpenFile(file.area, file.relativePath) },
+                        enabled = !workspaceState.isSwitching,
+                        label = {
+                            Text(
+                                text = chipLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                            )
+                        },
+                    )
+                }
+                OutlinedButton(
+                    onClick = onNewFileClick,
+                    enabled = !workspaceState.isSwitching,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("editor_add_file_button"),
+                ) {
+                    Text("+ File")
+                }
             }
         }
 
@@ -164,7 +174,7 @@ fun ProjectEditorTab(
             )
         }
 
-        if (showLatestOutputPreview && latestConsoleEntry != null) {
+        if (!typing && showLatestOutputPreview && latestConsoleEntry != null) {
             val previewColor = when (latestConsoleEntry.level) {
                 ConsoleLevel.ERROR -> MaterialTheme.colorScheme.error
                 ConsoleLevel.RESULT -> MaterialTheme.colorScheme.primary
@@ -288,4 +298,19 @@ fun ProjectEditorTab(
             }
         }
     }
+}
+
+// With adjustResize the decor can consume IME insets before Compose sees them.
+// Read the root visibility without installing a competing insets listener.
+@Composable
+private fun isEditorKeyboardVisible(): Boolean {
+    val view = LocalView.current
+    fun visible() = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    var shown by remember(view) { mutableStateOf(visible()) }
+    DisposableEffect(view) {
+        val listener = ViewTreeObserver.OnGlobalLayoutListener { shown = visible() }
+        view.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        onDispose { view.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+    }
+    return shown
 }
