@@ -157,6 +157,7 @@ class MainViewModel(
 
     private val _replHistory = MutableStateFlow<List<String>>(emptyList())
     private var replHistoryCursor = -1
+    private var replDraft = ""
 
     val appSettings: StateFlow<AppSettings> = appSettingsStore.settings
     val sandboxCapabilities: StateFlow<RuntimeCapabilities> = _workspaceState
@@ -1117,6 +1118,7 @@ class MainViewModel(
     fun onReplInputChanged(text: String) {
         _replInput.value = text
         replHistoryCursor = -1
+        replDraft = ""
     }
 
     fun evalRepl() {
@@ -1124,6 +1126,7 @@ class MainViewModel(
         if (code.isBlank()) return
         _replInput.value = ""
         replHistoryCursor = -1
+        replDraft = ""
         _replHistory.update { existing ->
             if (existing.lastOrNull() == code) existing else (existing + code).takeLast(MAX_REPL_HISTORY)
         }
@@ -1136,6 +1139,7 @@ class MainViewModel(
         val history = _replHistory.value
         if (history.isEmpty()) return
         replHistoryCursor = if (replHistoryCursor < 0) {
+            replDraft = _replInput.value
             history.lastIndex
         } else {
             (replHistoryCursor - 1).coerceAtLeast(0)
@@ -1148,7 +1152,8 @@ class MainViewModel(
         if (replHistoryCursor < 0) return
         if (replHistoryCursor >= history.lastIndex) {
             replHistoryCursor = -1
-            _replInput.value = ""
+            _replInput.value = replDraft
+            replDraft = ""
         } else {
             replHistoryCursor++
             _replInput.value = history[replHistoryCursor]
