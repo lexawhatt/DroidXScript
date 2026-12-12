@@ -65,11 +65,35 @@ class WorkspaceSaveTest {
         val edit = "x".repeat(ProjectRepository.MAX_PROJECT_FILE_BYTES + 1)
         rule.runOnIdle { model.onCodeChanged(edit) }
         val sink = ByteArrayOutputStream()
-        val failed = runCatching { runBlocking { model.exportProjectArchiveToStream(sink) } }.isFailure
+        var opened = false
+        val failed = runCatching {
+            runBlocking {
+                model.exportProjectArchive {
+                    opened = true
+                    sink
+                }
+            }
+        }.isFailure
+        assertTrue("Destination must stay closed on save failure", !opened)
         assertTrue("The export should fail when the open file cannot be saved", failed)
         assertEquals(0, sink.size())
         assertTrue(model.workspaceState.value.isDirty)
         assertEquals(edit, model.editorText.value)
+    }
+
+    @Test fun stalePickerResultCannotExportTheCurrentProject() = withProject { model, id ->
+        var opened = false
+        val failed = runCatching {
+            runBlocking {
+                model.exportProjectArchive("previous-$id") {
+                    opened = true
+                    ByteArrayOutputStream()
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue(failed is IllegalStateException)
+        assertTrue("The destination was opened for the wrong project", !opened)
+        assertEquals(id, model.workspaceState.value.activeProjectId)
     }
 
     @Test fun failedSaveBlocksShortcutReload() = withProject { model, id ->

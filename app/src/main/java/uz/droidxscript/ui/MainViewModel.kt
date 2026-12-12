@@ -962,14 +962,22 @@ class MainViewModel(
         }
     }
 
-    fun importProjectArchive(inputStream: InputStream, fallbackName: String) {
-        viewModelScope.launch {
+    // The document picker owns the stream and closes it when this call returns.
+    suspend fun importProjectArchive(inputStream: InputStream, fallbackName: String) =
+        withContext(Dispatchers.Main.immediate) {
             workspaceMutex.withLock {
                 _workspaceState.update { it.copy(isSwitching = true, feedbackMessage = null) }
                 try {
                     if (!flushPendingSaveLocked()) return@withLock
                     val imported = projectArchiveManager.importProjectFromZip(inputStream, fallbackName)
                     val projects = projectRepository.listProjects()
+                    // An edit can arrive while the archive is being extracted.
+                    if (_workspaceState.value.isDirty) {
+                        _workspaceState.update {
+                            it.copy(projects = projects, feedbackMessage = "Imported '${imported.name}'. Kept the current draft open.")
+                        }
+                        return@withLock
+                    }
                     loadProjectIntoUiLocked(
                         project = imported,
                         allProjects = projects,
@@ -989,10 +997,12 @@ class MainViewModel(
                 }
             }
         }
-    }
 
-    private suspend fun savedProjectForExport() = withContext(Dispatchers.Main.immediate) {
+    private suspend fun savedProjectForExport(expectedId: String) = withContext(Dispatchers.Main.immediate) {
         workspaceMutex.withLock {
+            check(_workspaceState.value.activeProjectId == expectedId) {
+                "The active project changed. Select the project and export again."
+            }
             check(flushPendingSaveLocked()) { _workspaceState.value.feedbackMessage ?: "Save failed" }
             _workspaceState.value
         }
@@ -1001,16 +1011,17 @@ class MainViewModel(
     suspend fun exportProjectArchiveToStream(outputStream: OutputStream): String =
         exportProjectArchive { outputStream }
 
-    suspend fun exportProjectArchive(openDestination: () -> OutputStream): String {
-        val project = savedProjectForExport()
-        withContext(Dispatchers.IO) {
-            openDestination().use { projectArchiveManager.exportProjectToZip(project.activeProjectId, it) }
-        }
+    suspend fun exportProjectArchive(
+        expectedId: String = _workspaceState.value.activeProjectId,
+        openDestination: () -> OutputStream,
+    ): String {
+        val project = savedProjectForExport(expectedId)
+        projectArchiveManager.exportProjectToZip(project.activeProjectId, openDestination = openDestination)
         return project.activeProjectName
     }
 
     suspend fun prepareProjectShareZip(cacheDir: File): File {
-        val project = savedProjectForExport()
+        val project = savedProjectForExport(_workspaceState.value.activeProjectId)
         return projectArchiveManager.exportProjectToCacheFile(project.activeProjectId, cacheDir)
     }
 
