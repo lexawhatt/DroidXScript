@@ -12,6 +12,7 @@ All notable changes to **DroidXScript** are documented in this file.
 - Pause console following, build a separate review APK and optionally enable Rust search in ARM64 debug builds.
 
 ### Fixed
+- Keep a stopped or reset script from reporting late results in its replacement session.
 - Keep the line position and primary editor actions visible in compact layouts. Preserve JavaScript module extensions, quote copied paths and use Base64 reads for binary data.
 - Track the caret when the keyboard resizes the editor, preserve IME composition and restore space while typing.
 - Search off the main thread, replace beyond 500 matches and reject edits exceeding the file budget before applying replacements.

@@ -65,7 +65,18 @@ class ReviewTerminalTest {
             if (model.activeProjectSnapshot.value.capabilities.canStopIsolate) {
                 request("stop")
                 choose("Allow")
-                rule.waitUntil(10000) { model.activeProjectConsole.value.any { it.message.contains("Execution stopped") } }
+                rule.waitUntil(10000) {
+                    model.activeProjectSnapshot.value.status == RuntimeStatus.READY &&
+                        model.activeProjectConsole.value.any { it.message.contains("Execution stopped") }
+                }
+                // A new failure must still be reported after the previous isolate was stopped.
+                rule.runOnIdle { model.onCodeChanged("throw new Error('live fixture failure');") }
+                request("run")
+                choose("Allow")
+                rule.waitUntil(5000) { model.activeProjectConsole.value.any { it.message.contains("live fixture failure") } }
+                val logs = request("status").getJSONArray("logs").toString()
+                assertTrue(logs, logs.contains("live fixture failure"))
+                assertFalse(logs, logs.contains("IsolateTerminated"))
             } else {
                 assertTrue(request("stop").getString("message").contains("unavailable"))
             }

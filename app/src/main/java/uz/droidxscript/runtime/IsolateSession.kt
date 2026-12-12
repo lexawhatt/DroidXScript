@@ -173,11 +173,12 @@ class IsolateSession(
             }
 
             lifecycleMutex.withLock {
-                logExecutionResult(result)
-
+                // Stop or reset may have replaced this isolate while evaluation was in flight.
+                // Return its result to the caller without writing to the new session's console.
                 if (executionGeneration != isolateGeneration.get()) {
                     return@async result
                 }
+                logExecutionResult(result)
 
                 if (result is ExecutionResult.Failure &&
                     (result.errorName == "SandboxDead" || result.errorName == "MemoryLimitExceeded")
