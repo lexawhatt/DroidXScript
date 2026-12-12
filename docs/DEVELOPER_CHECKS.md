@@ -16,7 +16,7 @@ tools/review-device.sh open
 tools/review-device.sh logs
 ```
 
-The test command verifies both APK package names before installing them, then runs 13 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest` and `ReplDraftTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
+The test command verifies both APK package names before installing them, then runs 15 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest`, `ProjectTransferTest` and `ReplDraftTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
 
 Enable a software keyboard for the compact layout tests. To reproduce the five panel images in the change log, use a portrait test device with at least 1,008 pixels of usable width. The captures contain only the test fixture and are stored in the review app cache.
 
@@ -28,6 +28,21 @@ do
     adb exec-out run-as uz.droidxscript.review cat "cache/$panel.png" > "build/review-evidence/$panel.png"
 done
 ```
+
+## Project archive timing
+
+After installing the review app and its test APK, run the optional measurement on the connected phone.
+
+```sh
+adb shell am instrument -w -e benchmarkArchive true \
+    -e class uz.droidxscript.ArchiveExportBenchmark \
+    uz.droidxscript.review.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s DroidXArchive:I | tail -1
+```
+
+The test creates a disposable repository under the app cache. It writes a two-byte entry point and 200 small JavaScript modules, then exports to an in-memory ZIP. Each iteration checks all 203 entries outside the timed interval. The log reports nanoseconds for seven measured exports after three warmups. Keep the phone and build type fixed when comparing revisions. Copy the same benchmark test into an older checkout if that revision predates the test.
+
+The sample excludes document provider latency. The export snapshots up to 16 MiB of project contents in memory before compression. Parallel exports and large binary assets can require additional heap. A successful preflight cannot prevent a provider failure during the final write.
 
 ## Continuous integration
 

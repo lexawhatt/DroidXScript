@@ -12,6 +12,8 @@ All notable changes to **DroidXScript** are documented in this file.
 - Pause console following, build a separate review APK and optionally enable Rust search in ARM64 debug builds.
 
 ### Fixed
+- Keep imported archives open through extraction, roll back incomplete projects, include user `.tmp` files and reject duplicate archive names.
+- Read the project index once per ZIP export. Count metadata and files against the import limits before opening a destination, and keep repeated shares on separate URIs.
 - Preserve pending edits when deleting a different file. Stop export and shortcut reload if the current draft cannot be saved.
 - Restore unsubmitted REPL text after browsing history and exit the ADB terminal when the session closes.
 - Keep a stopped or reset script from reporting late results in its replacement session.

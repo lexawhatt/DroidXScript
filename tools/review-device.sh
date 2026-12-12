@@ -22,7 +22,7 @@ case "${1:-test}" in
         check_package "$tests" "$app.test"
         adb install -r -t "$apk"
         adb install -r -t "$tests"
-        output=$(adb shell am instrument -w -e captureReview "${CAPTURE_REVIEW:-false}" -e class uz.droidxscript.EditorRegressionTest,uz.droidxscript.EditorKeyboardTest,uz.droidxscript.CompactLayoutTest,uz.droidxscript.ReviewTerminalTest,uz.droidxscript.WorkspaceSaveTest,uz.droidxscript.ReplDraftTest \
+        output=$(adb shell am instrument -w -e captureReview "${CAPTURE_REVIEW:-false}" -e class uz.droidxscript.EditorRegressionTest,uz.droidxscript.EditorKeyboardTest,uz.droidxscript.CompactLayoutTest,uz.droidxscript.ReviewTerminalTest,uz.droidxscript.WorkspaceSaveTest,uz.droidxscript.ProjectTransferTest,uz.droidxscript.ReplDraftTest \
             "$app.test/androidx.test.runner.AndroidJUnitRunner")
         printf '%s\n' "$output"
         grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$output"
