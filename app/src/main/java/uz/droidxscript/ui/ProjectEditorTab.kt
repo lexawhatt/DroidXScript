@@ -1,7 +1,9 @@
 package uz.droidxscript.ui
 
+import android.view.ViewTreeObserver
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,22 +12,35 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import uz.droidxscript.projects.ProjectFileArea
 import uz.droidxscript.runtime.ConsoleEntry
 import uz.droidxscript.runtime.ConsoleLevel
@@ -58,55 +73,57 @@ fun ProjectEditorTab(
     modifier: Modifier = Modifier,
 ) {
     val isBusy = snapshot.status == RuntimeStatus.EXECUTING || workspaceState.isSwitching
-    val editableFiles = buildList {
-        addAll(workspaceState.srcFiles)
-        addAll(workspaceState.dataFiles.filter { it.isTextEditable })
+    val typing = workspaceState.isActiveFileTextEditable && isEditorKeyboardVisible()
+    val editableFiles = remember(workspaceState.srcFiles, workspaceState.dataFiles) {
+        workspaceState.srcFiles + workspaceState.dataFiles.filter { it.isTextEditable }
     }
 
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            editableFiles.forEach { file ->
-                val selected = file.area == workspaceState.activeFileArea &&
-                    file.relativePath == workspaceState.activeFilePath
-                val isEntry = file.area == ProjectFileArea.SRC &&
-                    file.relativePath == workspaceState.activeEntryPoint
-                val chipLabel = buildString {
-                    if (isEntry) append("\u2605 ")
-                    if (file.area == ProjectFileArea.DATA) append("data/")
-                    append(file.relativePath)
-                    if (selected && workspaceState.isDirty) append(" *")
-                }
-                FilterChip(
-                    selected = selected,
-                    onClick = { onOpenFile(file.area, file.relativePath) },
-                    enabled = !workspaceState.isSwitching,
-                    label = {
-                        Text(
-                            text = chipLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                        )
-                    },
-                )
-            }
-            OutlinedButton(
-                onClick = onNewFileClick,
-                enabled = !workspaceState.isSwitching,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("editor_add_file_button"),
+        if (!typing) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("+ File")
+                editableFiles.forEach { file ->
+                    val selected = file.area == workspaceState.activeFileArea &&
+                        file.relativePath == workspaceState.activeFilePath
+                    val isEntry = file.area == ProjectFileArea.SRC &&
+                        file.relativePath == workspaceState.activeEntryPoint
+                    val chipLabel = buildString {
+                        if (isEntry) append("\u2605 ")
+                        if (file.area == ProjectFileArea.DATA) append("data/")
+                        append(file.relativePath)
+                        if (selected && workspaceState.isDirty) append(" *")
+                    }
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onOpenFile(file.area, file.relativePath) },
+                        enabled = !workspaceState.isSwitching,
+                        label = {
+                            Text(
+                                text = chipLabel,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                            )
+                        },
+                    )
+                }
+                OutlinedButton(
+                    onClick = onNewFileClick,
+                    enabled = !workspaceState.isSwitching,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("editor_add_file_button"),
+                ) {
+                    Text("+ File")
+                }
             }
         }
 
@@ -164,7 +181,7 @@ fun ProjectEditorTab(
             )
         }
 
-        if (showLatestOutputPreview && latestConsoleEntry != null) {
+        if (!typing && showLatestOutputPreview && latestConsoleEntry != null) {
             val previewColor = when (latestConsoleEntry.level) {
                 ConsoleLevel.ERROR -> MaterialTheme.colorScheme.error
                 ConsoleLevel.RESULT -> MaterialTheme.colorScheme.primary
@@ -203,89 +220,104 @@ fun ProjectEditorTab(
             }
         }
 
+        var showActions by remember { mutableStateOf(false) }
+        val danger = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.error,
+            contentColor = MaterialTheme.colorScheme.onError,
+        )
+        val actionPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+        val isEntry = workspaceState.activeFileArea == ProjectFileArea.SRC &&
+            workspaceState.activeFilePath == workspaceState.activeEntryPoint
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Button(
-                onClick = onRunFileClick,
-                enabled = !isBusy,
-            ) {
-                val runLabel = if (
-                    workspaceState.activeFileArea == ProjectFileArea.SRC &&
-                    workspaceState.activeFilePath != workspaceState.activeEntryPoint &&
-                    workspaceState.isActiveFileTextEditable
-                ) "Run File" else "Run"
-                Text(runLabel)
-            }
-
-            if (workspaceState.activeFileArea != ProjectFileArea.SRC ||
-                workspaceState.activeFilePath != workspaceState.activeEntryPoint
-            ) {
-                OutlinedButton(
-                    onClick = onRunEntryClick,
+            if (snapshot.status == RuntimeStatus.EXECUTING) {
+                Button(
+                    onClick = onStopClick,
+                    colors = danger,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.weight(1f),
+                ) { Text("Stop") }
+            } else {
+                Button(
+                    onClick = onRunFileClick,
                     enabled = !isBusy,
+                    contentPadding = actionPadding,
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Text("Run Entry")
+                    val runFile = !isEntry && workspaceState.activeFileArea == ProjectFileArea.SRC &&
+                        workspaceState.isActiveFileTextEditable
+                    Text(if (runFile) "Run File" else "Run")
                 }
             }
-
             OutlinedButton(
                 onClick = onSaveClick,
                 enabled = workspaceState.isActiveFileTextEditable && !workspaceState.isSwitching,
-            ) {
-                Text("Save")
-            }
+                contentPadding = actionPadding,
+                modifier = Modifier.weight(0.85f),
+            ) { Text("Save") }
 
+            val bgButton = Modifier.weight(1.1f).testTag("editor_run_bg_button")
             if (isRunningInBackground) {
                 Button(
                     onClick = onStopBackgroundClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                    modifier = Modifier.testTag("editor_run_bg_button"),
-                ) {
-                    Text("Stop BG")
-                }
+                    colors = danger,
+                    contentPadding = actionPadding,
+                    modifier = bgButton,
+                ) { Text("Stop BG") }
             } else {
                 OutlinedButton(
                     onClick = onRunBackgroundClick,
                     enabled = !workspaceState.isSwitching,
-                    modifier = Modifier.testTag("editor_run_bg_button"),
-                ) {
-                    Text("Run BG")
-                }
+                    contentPadding = actionPadding,
+                    modifier = bgButton,
+                ) { Text("Run BG") }
             }
-
-            if (snapshot.capabilities.canStopIsolate || snapshot.status == RuntimeStatus.EXECUTING) {
-                Button(
-                    onClick = onStopClick,
-                    enabled = snapshot.status == RuntimeStatus.EXECUTING,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text("Stop")
+            Box {
+                IconButton(onClick = { showActions = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "More editor actions")
                 }
-            }
-
-            OutlinedButton(
-                onClick = onResetClick,
-                enabled = !workspaceState.isSwitching,
-            ) {
-                Text(
-                    if (snapshot.status == RuntimeStatus.FAILED || snapshot.status == RuntimeStatus.TERMINATED) {
-                        "Restart"
-                    } else {
-                        "Reset"
+                DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                    if (!isEntry) {
+                        DropdownMenuItem(
+                            text = { Text("Run Entry") },
+                            enabled = !isBusy,
+                            onClick = {
+                                showActions = false
+                                onRunEntryClick()
+                            },
+                        )
                     }
-                )
+                    DropdownMenuItem(
+                        text = {
+                            val restart = snapshot.status == RuntimeStatus.FAILED || snapshot.status == RuntimeStatus.TERMINATED
+                            Text(if (restart) "Restart" else "Reset")
+                        },
+                        enabled = !workspaceState.isSwitching,
+                        onClick = {
+                            showActions = false
+                            onResetClick()
+                        },
+                    )
+                }
             }
         }
     }
+}
+
+// With adjustResize the decor can consume IME insets before Compose sees them.
+// Read the root visibility without installing a competing insets listener.
+@Composable
+private fun isEditorKeyboardVisible(): Boolean {
+    val view = LocalView.current
+    fun visible() = ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+    var shown by remember(view) { mutableStateOf(visible()) }
+    DisposableEffect(view) {
+        val listener = ViewTreeObserver.OnGlobalLayoutListener { shown = visible() }
+        view.viewTreeObserver.addOnGlobalLayoutListener(listener)
+        onDispose { view.viewTreeObserver.removeOnGlobalLayoutListener(listener) }
+    }
+    return shown
 }
