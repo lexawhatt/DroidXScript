@@ -16,7 +16,7 @@ tools/review-device.sh open
 tools/review-device.sh logs
 ```
 
-The test command verifies both APK package names before installing them, then runs `EditorRegressionTest`, `EditorKeyboardTest` and `CompactLayoutTest`. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
+The test command verifies both APK package names before installing them, then runs `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest` and `ReviewTerminalTest`. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
 
 Enable a software keyboard for the compact layout tests. To reproduce the five panel images in the change log, use a portrait test device with at least 1,008 pixels of usable width. The captures contain only the test fixture and are stored in the review app cache.
 

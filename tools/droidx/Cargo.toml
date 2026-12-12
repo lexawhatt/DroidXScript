@@ -1,0 +1,12 @@
+[package]
+name = "droidx"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+crossterm = { version = "0.29", default-features = false, features = ["events", "windows"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-width = "0.2"
+wait-timeout = "0.2"

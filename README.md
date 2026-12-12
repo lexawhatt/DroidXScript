@@ -16,6 +16,7 @@ See the documentation in `docs/`:
 - [Scripting Guide](docs/SCRIPTING_GUIDE.md) — Practical patterns for multi-file projects, HTTP servers, Android reflection, background services, and debugging.
 - [Development Phases](docs/PHASES.md) & [Phase 1 Specification](docs/PHASE1.md) — Phase-by-phase technical milestones.
 - [Developer checks](docs/DEVELOPER_CHECKS.md) — Isolated review builds, device checks and optional ARM64 Rust search.
+- [ADB terminal](docs/ADB_TERMINAL.md) — Follow the review console and request script runs from a Rust TUI.
 - [Before and after](BEFORE_AFTER.md) — Changes, reproduction steps and measurements.
 - [Changelog](CHANGELOG.md) — Release and milestone history.
 - [AGENTS.md](AGENTS.md) — Development environment and workflow rules.

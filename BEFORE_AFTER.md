@@ -10,9 +10,13 @@ Baseline is upstream v0.6.0-beta (`0510434`). Each section describes observed be
 
 **Check.** Run `LocalHttpServerManagerTest`. The loopback cases cover an exact fit, cumulative overflow, a large size declaration, excessive trailers, incomplete input and invalid delimiters.
 
-## Terminal follow-up (planned only)
+## ADB terminal
 
-A future `droidx tui` could list ADB devices, tail run logs and start or stop scripts. Keep the transport separate from the UI so Termux can use the same client. Require explicit device approval and a scoped local connection. No control service or LAN listener is added here.
+**Before.** Developer shell commands could open the review app and tail process Logcat. They did not show the active script console or provide an interactive device picker.
+
+**After.** The Rust [terminal client](docs/ADB_TERMINAL.md) lists devices, opens Review, follows recent project messages and filters errors. Press **l** to request access. Run and stop each require a separate confirmation on the phone. The adapter stays in the review source set. It uses private, short-lived replies over ADB and exposes no socket, exported component or new Android permission.
+
+**Check.** Run `droidx devices` and `droidx tui`. Review the active project on the phone when linking. Try cancelling a run, then switch projects. Access must end and the old log lines must disappear. The device test exercises this flow in a disposable project.
 
 ## JavaScript assistance
 
@@ -114,5 +118,7 @@ Both tests set the selection to line 7, column 6 and check its rectangle against
 ## Combined verification
 
 - Both the Kotlin-only and ARM64 Rust review builds produced debug and test APKs. With JavaScript assistance, the ARM64 build passed all 126 JVM tests with no skips.
-- The ARM64 review APK passed eight targeted Compose tests on Android 13, including real keyboard visibility, both compact layouts, nested file creation, recursive search and undo. The existing `fileManagerTab_createsFiltersAndOpensFileInEditor` test also passed.
+- The ARM64 review APK passed nine targeted Android 13 tests, including eight Compose checks and the terminal integration test. The editor and files checks covered real keyboard visibility, both compact layouts, nested file creation, recursive search and undo. The earlier files build also passed `fileManagerTab_createsFiltersAndOpensFileInEditor`.
+- The terminal passed four Rust tests and Clippy with warnings denied. The release binary listed the Xiaomi, opened Review and requested and cancelled a link in a real terminal session. The Android test approved a link, verified client isolation and console output, cancelled and approved runs, stopped a timed fixture and verified disconnection on project change. A simulated ADB session checked terminal control filtering and the errors-only view.
+- The standard debug build passed the JVM suite. Its APK did not contain the review console prompt. The installed ARM64 review APK matched the saved test artifact by SHA-256.
 - Rust unit tests, Clippy and standalone ART benchmark results are recorded above. The Android build used Clang and API 26 linker files from NDK r27c. Only the debug variants and selected device cases were checked. No release signing or full instrumentation run was performed.
