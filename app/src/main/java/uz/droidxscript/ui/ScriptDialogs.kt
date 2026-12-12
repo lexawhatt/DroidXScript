@@ -20,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import uz.droidxscript.platform.ScriptUiDialog
 import uz.droidxscript.projects.ProjectFileArea
@@ -36,6 +38,7 @@ sealed class WorkspaceDialogState {
     data class DeleteProject(val project: ProjectMetadata, val error: String? = null) : WorkspaceDialogState()
     data class CreateFile(
         val defaultArea: ProjectFileArea = ProjectFileArea.SRC,
+        val folder: String = "",
         val error: String? = null,
     ) : WorkspaceDialogState()
     data class RenameFile(
@@ -86,6 +89,7 @@ fun WorkspaceDialogHost(
         )
         is WorkspaceDialogState.CreateFile -> CreateFileDialog(
             defaultArea = dialogState.defaultArea,
+            folder = dialogState.folder,
             error = dialogState.error,
             onDismiss = onDismiss,
             onConfirm = onConfirmCreateFile,
@@ -177,12 +181,16 @@ private fun CreateProjectDialog(
 @Composable
 private fun CreateFileDialog(
     defaultArea: ProjectFileArea,
+    folder: String,
     error: String?,
     onDismiss: () -> Unit,
     onConfirm: (ProjectFileArea, String) -> Unit,
 ) {
     var selectedArea by remember(defaultArea) { mutableStateOf(defaultArea) }
-    var path by remember { mutableStateOf("") }
+    var path by remember {
+        val prefix = if (folder.isEmpty()) "" else "$folder/"
+        mutableStateOf(TextFieldValue(prefix, selection = TextRange(prefix.length)))
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -229,7 +237,10 @@ private fun CreateFileDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(selectedArea, path) }) {
+            TextButton(
+                enabled = path.text.isNotBlank() && !path.text.trimEnd().endsWith('/'),
+                onClick = { onConfirm(selectedArea, path.text) },
+            ) {
                 Text("Create")
             }
         },

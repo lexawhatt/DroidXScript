@@ -546,8 +546,8 @@ class MainViewModel(
         _dialogState.value = WorkspaceDialogState.DeleteProject(project = active)
     }
 
-    fun openCreateFileDialog(defaultArea: ProjectFileArea = ProjectFileArea.SRC) {
-        _dialogState.value = WorkspaceDialogState.CreateFile(defaultArea = defaultArea)
+    fun openCreateFileDialog(defaultArea: ProjectFileArea = ProjectFileArea.SRC, folder: String = "") {
+        _dialogState.value = WorkspaceDialogState.CreateFile(defaultArea = defaultArea, folder = folder)
     }
 
     fun openRenameFileDialog(area: ProjectFileArea, relativePath: String) {
@@ -760,6 +760,7 @@ class MainViewModel(
                 } catch (e: IllegalArgumentException) {
                     _dialogState.value = WorkspaceDialogState.CreateFile(
                         defaultArea = area,
+                        folder = relativePath.substringBeforeLast('/', ""),
                         error = e.message ?: "Invalid file name",
                     )
                 } catch (ce: CancellationException) {
@@ -767,6 +768,7 @@ class MainViewModel(
                 } catch (t: Throwable) {
                     _dialogState.value = WorkspaceDialogState.CreateFile(
                         defaultArea = area,
+                        folder = relativePath.substringBeforeLast('/', ""),
                         error = t.message ?: "Create file failed",
                     )
                 }
