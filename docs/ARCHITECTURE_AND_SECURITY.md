@@ -141,7 +141,7 @@ Every project defines its own `ProjectPolicy`:
 | `droidx.storage` quotas | `128 B` key, `256` keys, `64 KiB`/value, `512 KiB`/project |
 | `droidx.fs` quotas | `512 KiB`/file, `16 MiB`/project, `512` entries/`list()` |
 | `droidx.http` quotas | `512 KiB` req/res body, `100..60,000 ms` timeout, `5` redirects |
-| `droidx.server` quotas | `4`/session, `16` global, `16` conn/server, `384 KiB` body, `15s` timeout |
+| `droidx.server` quotas | `4`/session, `16` global, `16` conn/server, `384 KiB` body, `8 KiB`/line, `32 KiB` each for headers and trailers, `15s` timeout |
 | `droidx.modules` preload / depth | `512 KiB`/module, `4 MB` total preload, `64` require depth |
 | `droidx.events` quotas | `64` subs/session, `32` recent events, `64 KiB`/payload |
 | `droidx.scheduler` / `ExecutionLogStore` | `16` jobs/project (`>= 15 min` periodic); `30` runs/project, `128 KiB`/run |

@@ -447,7 +447,8 @@ class LocalHttpServerManager(
         val headers = LinkedHashMap<String, String>()
         var headerBytes = requestLine.length + 2
         while (true) {
-            val line = readAsciiLine(input, MAX_HEADER_LINE_BYTES) ?: break
+            val line = readAsciiLine(input, MAX_HEADER_LINE_BYTES)
+                ?: throw BadHttpRequestException("Unexpected EOF in HTTP headers")
             headerBytes += line.length + 2
             if (headerBytes > MAX_TOTAL_HEADER_BYTES) {
                 throw BadHttpRequestException("HTTP headers exceed $MAX_TOTAL_HEADER_BYTES bytes")
@@ -505,18 +506,28 @@ class LocalHttpServerManager(
                 ?: throw BadHttpRequestException("Invalid chunk size '$hexLen'")
             if (chunkSize < 0) throw BadHttpRequestException("Negative chunk size")
             if (chunkSize == 0) {
+                var trailerBytes = 0
                 while (true) {
-                    val trailer = readAsciiLine(input, MAX_HEADER_LINE_BYTES) ?: break
+                    val trailer = readAsciiLine(input, MAX_HEADER_LINE_BYTES)
+                        ?: throw BadHttpRequestException("Unexpected EOF in chunked trailers")
+                    trailerBytes += trailer.length + 2
+                    if (trailerBytes > MAX_TOTAL_HEADER_BYTES) {
+                        throw BadHttpRequestException("HTTP trailers exceed $MAX_TOTAL_HEADER_BYTES bytes")
+                    }
                     if (trailer.isEmpty()) break
                 }
                 break
             }
-            if (out.size() + chunkSize > maxBytes) {
+            // Compare against the remaining budget before allocating the chunk. Adding an
+            // untrusted chunk size to out.size() can overflow Int and bypass the limit.
+            if (chunkSize > maxBytes - out.size()) {
                 throw PayloadTooLargeException("Chunked request body exceeds $maxBytes byte limit")
             }
             val chunk = readExactBytes(input, chunkSize)
             out.write(chunk)
-            readAsciiLine(input, MAX_HEADER_LINE_BYTES)
+            if (readAsciiLine(input, MAX_HEADER_LINE_BYTES) != "") {
+                throw BadHttpRequestException("Missing chunk terminator")
+            }
         }
         return out.toByteArray()
     }
@@ -537,21 +548,26 @@ class LocalHttpServerManager(
 
     private fun readAsciiLine(input: BufferedInputStream, maxBytes: Int): String? {
         val out = ByteArrayOutputStream()
-        var first = true
         while (true) {
             val b = input.read()
-            if (b < 0) {
-                return if (first) null else out.toString(Charsets.US_ASCII.name())
-            }
-            first = false
-            if (b == '\n'.code) {
-                break
-            }
-            if (b != '\r'.code) {
-                if (out.size() >= maxBytes) {
-                    throw BadHttpRequestException("HTTP header line exceeds $maxBytes bytes")
+            when (b) {
+                -1 -> {
+                    if (out.size() == 0) return null
+                    throw BadHttpRequestException("Unexpected EOF in HTTP line")
                 }
-                out.write(b)
+                '\n'.code -> break
+                '\r'.code -> {
+                    if (input.read() != '\n'.code) {
+                        throw BadHttpRequestException("Invalid HTTP line ending")
+                    }
+                    break
+                }
+                else -> {
+                    if (out.size() >= maxBytes) {
+                        throw BadHttpRequestException("HTTP header line exceeds $maxBytes bytes")
+                    }
+                    out.write(b)
+                }
             }
         }
         return out.toString(Charsets.US_ASCII.name())

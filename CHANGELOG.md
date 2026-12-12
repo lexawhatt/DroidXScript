@@ -2,6 +2,11 @@
 
 All notable changes to **DroidXScript** are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Reject chunked HTTP bodies that exceed the remaining body quota without integer overflow or oversized allocation. Bound the combined size of chunked trailers and reject trailer sections that end before their terminating empty line.
+
 ## [0.6.0-beta] — 2026-12-12 — Phase 6 & Hardening Pass
 
 ### Added

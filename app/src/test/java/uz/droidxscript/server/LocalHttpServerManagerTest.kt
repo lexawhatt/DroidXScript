@@ -9,9 +9,108 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.HttpURLConnection
+import java.net.Socket
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
 
 class LocalHttpServerManagerTest {
+
+    @Test
+    fun localHttpServer_acceptsChunkedBodyAtLimitWithTrailers() = runBlocking {
+        withChunkedServer(maxBodyBytes = 8) { port, dispatched ->
+            val response = sendChunkedRequest(
+                port,
+                "3;extension=value\r\nabc\r\n5\r\ndefgh\r\n0\r\nX-Checksum: example\r\n\r\n",
+            )
+            assertTrue(response.startsWith("HTTP/1.1 200 "))
+            assertEquals("abcdefgh", response.substringAfter("\r\n\r\n"))
+            assertEquals(1, dispatched.get())
+        }
+    }
+
+    @Test
+    fun localHttpServer_rejectsCumulativeChunkedBodyAboveLimit() = runBlocking {
+        withChunkedServer(maxBodyBytes = 8) { port, dispatched ->
+            val response = sendChunkedRequest(port, "4\r\nabcd\r\n5\r\nefghi\r\n0\r\n\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 413 "))
+            assertEquals(0, dispatched.get())
+        }
+    }
+
+    @Test
+    fun localHttpServer_rejectsChunkSizeThatWouldOverflowAccumulatedLength() = runBlocking {
+        withChunkedServer(maxBodyBytes = 8) { port, dispatched ->
+            // Only a size declaration is sent: the server must reject it without allocating
+            // or waiting for a huge body. 1 + Int.MAX_VALUE overflows the old limit check.
+            val response = sendChunkedRequest(port, "1\r\na\r\n7fffffff\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 413 "))
+            assertEquals(0, dispatched.get())
+        }
+    }
+
+    @Test
+    fun localHttpServer_rejectsOversizedChunkedTrailers() = runBlocking {
+        withChunkedServer(maxBodyBytes = 8) { port, dispatched ->
+            // Each line fits the 8 KiB per-line limit, but together they exceed 32 KiB.
+            val trailers = ("X-Pad: " + "a".repeat(1024) + "\r\n").repeat(33)
+            val response = sendChunkedRequest(port, "0\r\n${trailers}\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 400 "))
+            assertEquals(0, dispatched.get())
+        }
+    }
+
+    @Test
+    fun localHttpServer_rejectsTruncatedChunkedTrailers() = runBlocking {
+        withChunkedServer(maxBodyBytes = 8) { port, dispatched ->
+            val response = sendChunkedRequest(port, "0\r\nX-Checksum: example\r\n")
+            assertTrue(response.startsWith("HTTP/1.1 400 "))
+            assertEquals(0, dispatched.get())
+        }
+    }
+
+    @Test
+    fun localHttpServer_rejectsMalformedChunkDelimiters() = runBlocking {
+        withChunkedServer(maxBodyBytes = 8) { port, dispatched ->
+            for (body in listOf("1\r\naextra\r\n0\r\n\r\n", "0\r\n\r", "0\r\nX: a\rb\r\n\r\n")) {
+                assertTrue(sendChunkedRequest(port, body).startsWith("HTTP/1.1 400 "))
+            }
+            assertEquals(0, dispatched.get())
+        }
+    }
+
+    private suspend fun withChunkedServer(
+        maxBodyBytes: Int,
+        block: (port: Int, dispatched: AtomicInteger) -> Unit,
+    ) {
+        val manager = LocalHttpServerManager(maxBodyBytes = maxBodyBytes, requestTimeoutMs = 1_500L)
+        val dispatched = AtomicInteger()
+        try {
+            val started = manager.startServer("sess-chunked", "proj-chunked") { req ->
+                dispatched.incrementAndGet()
+                manager.completeRequest(
+                    "sess-chunked",
+                    req.requestId,
+                    OutboundHttpResponse(bodyBytes = req.bodyText.toByteArray(Charsets.UTF_8)),
+                )
+            }
+            block(started.port, dispatched)
+        } finally {
+            manager.shutdown()
+        }
+    }
+
+    private fun sendChunkedRequest(port: Int, body: String): String =
+        Socket("127.0.0.1", port).use { socket ->
+            socket.soTimeout = 5_000
+            val request = "POST /echo HTTP/1.1\r\nHost: localhost\r\n" +
+                "Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" + body
+            socket.getOutputStream().apply {
+                write(request.toByteArray(Charsets.US_ASCII))
+                flush()
+            }
+            socket.shutdownOutput()
+            socket.getInputStream().bufferedReader(Charsets.US_ASCII).readText()
+        }
 
     @Test
     fun localHttpServer_handlesGetPostQueryAndReleasesOnSessionClose() = runBlocking {
