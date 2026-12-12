@@ -4,6 +4,20 @@ Baseline is upstream v0.6.0-beta (`0510434`). Each section describes observed be
 
 [Open the screenshot gallery](docs/review/evidence/README.md) for full-size keyboard, file browser, diagnostic and ADB comparisons.
 
+## Follow-up checks on 12 December 2026
+
+The [editor and file browser comparison](docs/review/ui-pr/README.md) covers just the UI proposal. The first row below is included there. The other fixes are available separately in the fork.
+
+| Action | Before | After | Regression check |
+| --- | --- | --- | --- |
+| Delete a different file while editing | Deletion cancelled the pending autosave and reloaded the old text. | Save the pending edit before deletion and update the listing without replacing the editor buffer. | `WorkspaceSaveTest` compares both the editor and the file on disk against the edited text. |
+| Export with an oversized draft | Export could succeed with an older copy of the open file. | A failed save stops export before writing the archive and preserves the draft. | An edit one byte above the file limit leaves the output stream empty. |
+| Launch a project shortcut after a failed save | Reloading replaced the unsaved draft. | Stop the shortcut operation and keep the draft marked dirty. | The same oversized text remains in the editor after the shortcut request. |
+| Browse REPL history with a draft | Moving back down cleared the unsubmitted command. | Restore the command after the newest history item. | `ReplDraftTest` checks an up and down round trip. |
+| Close the terminal without a hangup signal | The ADB client could remain running after the terminal disappeared. | Exit on a closed pseudo-terminal. | `tools/droidx/tests/terminal.py` checks both normal exit and a dropped terminal with a simulated ADB device. |
+
+Four new Android cases failed before the changes. All four passed in the 13-test device run after the fixes. A separate restart check created a temporary project, waited for autosave to finish, force-stopped the review app, reopened the project and verified the exact Unicode source before removing the fixture. That check covers completed saves only. A process exit during the autosave delay remains untested.
+
 ## Console output after Stop
 
 **Before.** The console could show `IsolateTerminated` after reporting a successful stop and a ready replacement session. The same stale error reached the Rust client. The old execution logged its result before checking which isolate was active.

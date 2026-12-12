@@ -16,7 +16,7 @@ tools/review-device.sh open
 tools/review-device.sh logs
 ```
 
-The test command verifies both APK package names before installing them, then runs `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest` and `ReviewTerminalTest`. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
+The test command verifies both APK package names before installing them, then runs 13 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest` and `ReplDraftTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
 
 Enable a software keyboard for the compact layout tests. To reproduce the five panel images in the change log, use a portrait test device with at least 1,008 pixels of usable width. The captures contain only the test fixture and are stored in the review app cache.
 
@@ -28,6 +28,17 @@ do
     adb exec-out run-as uz.droidxscript.review cat "cache/$panel.png" > "build/review-evidence/$panel.png"
 done
 ```
+
+## Continuous integration
+
+The [workflow](../.github/workflows) runs JVM tests and builds debug app and test APKs. It also builds the review variant when present. On branches with Rust modules it checks formatting, unit tests and Clippy. Reproduce the ADB terminal exit checks on Linux without a phone using the following commands.
+
+```sh
+cargo build --locked --manifest-path tools/droidx/Cargo.toml
+python3 tools/droidx/tests/terminal.py tools/droidx/target/debug/droidx
+```
+
+The workflow does not run Android instrumentation. Use the device command above for those tests.
 
 ## ARM64 Rust search
 
