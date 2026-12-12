@@ -108,3 +108,19 @@ mod tests {
         assert!(offsets(&vec![65; SEARCH_LIMIT], &query).is_empty());
     }
 }
+
+#[cfg(test)]
+mod dispatch_tests {
+    use super::*;
+
+    #[test]
+    fn explicit_cap_stops_dense_search_and_unicode_delegates() {
+        let mut text = vec![65; SEARCH_LIMIT];
+        assert_eq!(find(&mut text, &mut [97], false, 2), Some(vec![0, 1]));
+        assert_eq!(find(&mut text, &mut [97], true, 0), Some(vec![]));
+        assert_eq!(find(&mut [0xd800], &mut [65], false, 10), None);
+        assert_eq!(find(&mut [0xd800], &mut [0xd800], true, 10), Some(vec![0]));
+        text.push(65);
+        assert_eq!(find(&mut text, &mut [65], true, 10), None);
+    }
+}

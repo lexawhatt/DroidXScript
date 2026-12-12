@@ -11,7 +11,7 @@ import uz.droidxscript.BuildConfig
 /** Shared by the host JVM and ART. Direct JNI calls prevent a fallback from masking a broken build. */
 class CoreParityTest {
     private val expectNative = BuildConfig.RUST_CORE &&
-        (System.getProperty("java.vm.name") != "Dalvik" || System.getProperty("os.arch") in setOf("aarch64", "arm64"))
+        (System.getProperty("java.vm.name") != "Dalvik" || System.getProperty("os.arch").orEmpty() in setOf("aarch64", "arm64"))
 
     @Test fun libraryMatchesTheRequestedVariant() {
         assertEquals(expectNative, NativeCore.available)
