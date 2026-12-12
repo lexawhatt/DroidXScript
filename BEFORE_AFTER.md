@@ -70,3 +70,37 @@ Short exact queries stay on Kotlin because the extra copies cost more in this sa
 The review and ARM64 Rust flags were enabled. All 117 JVM tests passed with no skips. The first build used the earlier timer class and failed both new timer tests. Rebuilding the changed class made both pass. The three Rust tests and Clippy with warnings denied passed. All three Compose cases in `EditorRegressionTest` and the real IME check in `EditorKeyboardTest` passed on a Xiaomi 2201116TG running Android 13. The review app launched beside the original package. The full Android instrumentation suite and release build were outside this run.
 
 The first small-viewport test passed while real keyboard use still left the file strip visible. On this device, the resized decor consumed the keyboard inset. The editor now reads IME visibility from the root view. A second on-device check verified that the strip disappeared and returned on dismissal. At the same 1080 × 2400 resolution and keyboard layout the editor height grew from roughly 390 to 690 pixels.
+
+## Files and compact controls
+
+The feedback concerned the original Files interface. The changes below are proposals based on the screenshot and the code. The app keeps the existing project storage model.
+
+**Before.** The file manager showed a flat list and used a second toolbar row for Refresh on a narrow display. Finding a file in a subfolder required scanning parent labels or typing a search. New File always started with a blank path. A copied relative `require("./...")` could resolve against the wrong directory in nested callers. Source creation and rename could turn `test.mjs` into `test.mjs.js`.
+
+**After.**
+
+- Browse folders within `src` and `data`. Tap a breadcrumb to go up, or press Back to clear search first and then go up one level. Folders are inferred from file paths, so empty disk directories are not listed.
+- Search descendants of the current directory. Sort files by name, modification time or size. Folder rows stay first and show the number of descendant files.
+- Use **+ New File** to start with the current path and the cursor after the trailing slash. Import, Refresh, Export and Share are available under the project file menu. Import retains the existing extension-based routing to the project roots.
+- Copy snippets with quoted file names, root-based source specifiers and Base64 reads for binary files. Preserve `.cjs` and `.mjs` extensions, check path length after suffix insertion and apply the 512 KiB source file creation limit.
+- Keep Run, Save and background execution on one row. During execution, Stop takes the place of Run. Run Entry, Reset and Restart are available from the editor menu as applicable. The line indicator stays visible independently of the scrollable toolbar. Project tabs give their text the available width.
+
+| Files at the project root | Inside the source folder |
+| --- | --- |
+| ![Project files with a folder and an entry point](docs/review/files-root.png) | ![Nested file and clickable path](docs/review/files-folder.png) |
+
+## Compact editor checks
+
+The panels below were rendered by Compose on the connected Xiaomi with the software keyboard open. They show test content only. The first panel approximates the available editor space in the reported screenshot after subtracting the system bars, project header, tabs and padding. The second models a smaller area at 130% font scale. These are panel dimensions in dp, not physical screen sizes.
+
+| 336 × 361 dp at 100% | 296 × 235 dp at 130% |
+| --- | --- |
+| ![Cursor at line seven on the reference panel](docs/review/editor-336.png) | ![Line seven after scrolling on a narrower panel](docs/review/editor-296.png) |
+
+Both tests set the selection to line 7, column 6 and check its rectangle against the visible bounds. At density 3, the first viewport spanned y = 156–765 px and the caret y = 514–571 px. On the smaller panel the viewport spanned y = 156–387 px and the caret y = 287–363 px. Long lines still scroll horizontally. Exact layout on a different phone depends on its keyboard, display scale, font and window dimensions.
+
+## Combined verification
+
+- Both the Kotlin-only and ARM64 Rust review builds produced debug and test APKs. The JVM suite passed all 121 tests with no skips.
+- The ARM64 review APK passed seven targeted Compose tests on Android 13, including real keyboard visibility, both compact layouts, nested file creation, recursive search and undo. The existing `fileManagerTab_createsFiltersAndOpensFileInEditor` test also passed.
+- Rust unit tests, Clippy and standalone ART benchmark results are recorded above. The Android build used Clang and API 26 linker files from NDK r27c. Only the debug variants and selected device cases were checked. No release signing or full instrumentation run was performed.
