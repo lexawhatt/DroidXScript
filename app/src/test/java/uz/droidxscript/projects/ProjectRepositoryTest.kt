@@ -163,4 +163,21 @@ class ProjectRepositoryTest {
         assertTrue(upgraded.isNamespaceAllowed("events"))
         assertFalse(upgraded.isNamespaceAllowed("http"))
     }
+
+    @Test
+    fun sourceExtensionsAndLimitsSurviveCreateAndRename() = runTest {
+        val repo = ProjectRepository(tempFolder.newFolder("module_files"))
+        val id = repo.createProject("Modules").id
+        val created = repo.createSourceFile(id, "lib/start.mjs")
+        assertEquals("lib/start.mjs", created.relativePath)
+        val moved = repo.renameFile(id, ProjectFileArea.SRC, created.relativePath, "boot.cjs")
+        assertEquals("boot.cjs", moved.relativePath)
+        assertTrue(runCatching {
+            repo.renameFile(id, ProjectFileArea.SRC, "boot.cjs", "a".repeat(ProjectRepository.MAX_RELATIVE_PATH_LENGTH))
+        }.exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching {
+            repo.createSourceFile(id, "large.js", "a".repeat(ProjectRepository.MAX_PROJECT_FILE_BYTES + 1))
+        }.exceptionOrNull() is IllegalArgumentException)
+        assertEquals(listOf("boot.cjs", "main.js"), repo.listFiles(id, ProjectFileArea.SRC).map { it.relativePath })
+    }
 }
