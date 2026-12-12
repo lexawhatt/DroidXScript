@@ -334,10 +334,10 @@ class ProjectRepository(
             val idx = entries.indexOfFirst { it.id == projectId }
             if (idx < 0) throw NoSuchElementException("Project not found: $projectId")
             val cleanRaw = normalizeRelativePath(relativePath)
-            val clean = if (cleanRaw.endsWith(".js", ignoreCase = true)) {
-                cleanRaw.dropLast(3) + ".js"
-            } else {
-                "$cleanRaw.js"
+            val clean = when {
+                cleanRaw.endsWith(".js", ignoreCase = true) -> cleanRaw.dropLast(3) + ".js"
+                isJavaScriptExtension(cleanRaw) -> cleanRaw
+                else -> "$cleanRaw.js"
             }
             require(clean.length <= MAX_RELATIVE_PATH_LENGTH) {
                 "File path exceeds $MAX_RELATIVE_PATH_LENGTH characters"
@@ -351,6 +351,7 @@ class ProjectRepository(
             }
 
             val bytes = initialContent.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= MAX_PROJECT_FILE_BYTES) { "Source file exceeds $MAX_PROJECT_FILE_BYTES bytes" }
             writeBytesAtomicLocked(target, bytes)
             val updatedMeta = entries[idx].copy(updatedAtMs = System.currentTimeMillis())
             entries[idx] = updatedMeta
@@ -471,10 +472,13 @@ class ProjectRepository(
             val projectDir = resolveProjectDirLocked(projectId)
             val oldClean = normalizeRelativePath(oldPath)
             val newCleanRaw = normalizeRelativePath(newPath)
-            val newClean = if (area == ProjectFileArea.SRC && !newCleanRaw.endsWith(".js", ignoreCase = true)) {
+            val newClean = if (area == ProjectFileArea.SRC && !isJavaScriptExtension(newCleanRaw)) {
                 "$newCleanRaw.js"
             } else {
                 newCleanRaw
+            }
+            require(newClean.length <= MAX_RELATIVE_PATH_LENGTH) {
+                "File path exceeds $MAX_RELATIVE_PATH_LENGTH characters"
             }
             val oldFile = resolveAreaFileLocked(projectDir, area, oldClean)
             if (!oldFile.exists() || !oldFile.isFile) {
