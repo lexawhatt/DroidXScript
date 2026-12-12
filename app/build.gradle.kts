@@ -21,6 +21,14 @@ android {
         }
     }
 
+    val review = providers.gradleProperty("droidxReview").orNull == "true"
+    sourceSets.getByName("debug").java.srcDir(if (review) "src/review/java" else "src/standard/java")
+    sourceSets.getByName("release").java.srcDir("src/standard/java")
+    if (review) {
+        buildTypes.getByName("debug").applicationIdSuffix = ".review"
+        sourceSets.getByName("debug").res.srcDir("src/review/res")
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

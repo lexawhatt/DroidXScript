@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
         app.activityProvider.attach(this)
         app.permissionCoordinator.attach(this, permissionLauncher)
         mainViewModel = ViewModelProvider(this, MainViewModel.factory(app))[MainViewModel::class.java]
+        attachReviewTerminal(mainViewModel)
         handleNavigationIntent(intent)
 
         setContent {
