@@ -24,9 +24,10 @@ data class JsToken(
     val start: Int,
     val end: Int,
     val type: JsTokenType,
+    val closed: Boolean = true,
 )
 
-private val JS_KEYWORDS = setOf(
+internal val JS_KEYWORDS = setOf(
     "async", "await", "break", "case", "catch", "class", "const", "continue",
     "debugger", "default", "delete", "do", "else", "export", "extends", "finally",
     "for", "from", "function", "if", "import", "in", "instanceof", "let",
@@ -34,11 +35,11 @@ private val JS_KEYWORDS = setOf(
     "try", "typeof", "var", "void", "while", "with", "yield",
 )
 
-private val JS_LITERALS = setOf(
+internal val JS_LITERALS = setOf(
     "true", "false", "null", "undefined", "NaN", "Infinity",
 )
 
-private val JS_BUILTINS = setOf(
+internal val JS_BUILTINS = setOf(
     "console", "droidx", "require", "module", "exports", "globalThis",
     "Promise", "JSON", "Math", "Date", "Object", "Array", "Map", "Set",
     "Error", "TypeError", "RangeError", "SyntaxError", "RegExp",
@@ -47,7 +48,7 @@ private val JS_BUILTINS = setOf(
     "atob", "btoa", "parseInt", "parseFloat", "isNaN", "isFinite",
 )
 
-private const val MAX_HIGHLIGHT_CHARS = 50_000
+internal const val MAX_HIGHLIGHT_CHARS = 50_000
 
 private val NAMED_STACK_LINE_REGEX = Regex("""(?:\bat\s+|\(|^)([A-Za-z0-9_./-]+\.(?:js|cjs|mjs)):(\d+)(?::\d+)?\)?""", RegexOption.MULTILINE)
 private val STACK_LINE_REGEX = Regex("""(?:<anonymous>|eval(?:uate)?):(\d+)(?::\d+)?""")
@@ -79,27 +80,52 @@ fun tokenizeJavaScript(code: String): List<JsToken> {
             val start = i
             i += 2
             while (i + 1 < len && !(code[i] == '*' && code[i + 1] == '/')) i++
-            i = if (i + 1 < len) i + 2 else len
-            tokens.add(JsToken(start, i, JsTokenType.COMMENT))
+            val closed = i + 1 < len
+            i = if (closed) i + 2 else len
+            tokens.add(JsToken(start, i, JsTokenType.COMMENT, closed))
             continue
+        }
+
+        // Common expression positions where a slash begins a regex, including character classes.
+        if (c == '/' && canStartRegex(code, i)) {
+            var end = i + 1
+            var inClass = false
+            while (end < len && code[end] != '\n' && code[end] != '\r') {
+                when (code[end++]) {
+                    '\\' -> end++
+                    '[' -> inClass = true
+                    ']' -> inClass = false
+                    '/' -> if (!inClass) {
+                        while (end < len && code[end].isLetter()) end++
+                        tokens.add(JsToken(i, end, JsTokenType.STRING))
+                        i = end
+                        break
+                    }
+                }
+            }
+            if (i == end) continue
         }
 
         // String or template literal
         if (c == '\'' || c == '"' || c == '`') {
             val quote = c
+            var closed = false
             val start = i++
             while (i < len) {
                 val ch = code[i]
                 if (ch == '\\') {
                     i += if (i + 1 < len) 2 else 1
+                } else if (quote != '`' && (ch == '\n' || ch == '\r')) {
+                    break
                 } else if (ch == quote) {
+                    closed = true
                     i++
                     break
                 } else {
                     i++
                 }
             }
-            tokens.add(JsToken(start, i, JsTokenType.STRING))
+            tokens.add(JsToken(start, i, JsTokenType.STRING, closed))
             continue
         }
 
@@ -335,3 +361,15 @@ private fun findLineRange(text: String, targetLine: Int): Pair<Int, Int>? {
 private fun isIdentStart(c: Char): Boolean = (c in 'a'..'z') || (c in 'A'..'Z') || c == '_' || c == '$'
 private fun isIdentPart(c: Char): Boolean = isIdentStart(c) || (c in '0'..'9')
 private fun isHexOrSep(c: Char): Boolean = (c in '0'..'9') || (c in 'a'..'f') || (c in 'A'..'F') || c == '_'
+
+private fun canStartRegex(code: String, slash: Int): Boolean {
+    var i = slash - 1
+    while (i >= 0 && code[i].isWhitespace()) i--
+    if (i < 0 || code[i] in "=([{,:;!?&|>") return true
+    val end = i + 1
+    while (i >= 0 && isIdentPart(code[i])) i--
+    return when (code.substring(i + 1, end)) {
+        "return", "throw", "case", "yield", "await" -> true
+        else -> false
+    }
+}
