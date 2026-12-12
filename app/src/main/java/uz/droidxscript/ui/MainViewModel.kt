@@ -350,7 +350,8 @@ class MainViewModel(
             )
         }
         autosaveJob?.cancel()
-        if (dirty) {
+        // An in-flight write can still change the saved baseline after an undo.
+        if (dirty || workspaceMutex.isLocked) {
             val targetProjectId = state.activeProjectId
             val targetArea = state.activeFileArea
             val targetPath = state.activeFilePath
@@ -375,7 +376,7 @@ class MainViewModel(
     }
 
     fun flushSaveAsync() {
-        if (!loadedInitialProject || _editorText.value == lastSavedText) return
+        if (!loadedInitialProject || (!workspaceMutex.isLocked && _editorText.value == lastSavedText)) return
         viewModelScope.launch {
             workspaceMutex.withLock {
                 flushPendingSaveLocked()
@@ -451,7 +452,7 @@ class MainViewModel(
         val codeSnapshot = _editorText.value
         viewModelScope.launch {
             workspaceMutex.withLock {
-                flushPendingSaveLocked()
+                if (!flushPendingSaveLocked()) return@launch
             }
             val session = projectRuntimeManager.ensureProjectLoaded(state.activeProjectId, state.activeProjectName)
             val isActiveJs = state.activeFileArea == ProjectFileArea.SRC &&
@@ -485,7 +486,7 @@ class MainViewModel(
         val state = _workspaceState.value
         viewModelScope.launch {
             workspaceMutex.withLock {
-                flushPendingSaveLocked()
+                if (!flushPendingSaveLocked()) return@launch
             }
             val session = projectRuntimeManager.ensureProjectLoaded(state.activeProjectId, state.activeProjectName)
             val entryCode = runCatching {
@@ -838,27 +839,36 @@ class MainViewModel(
         viewModelScope.launch {
             workspaceMutex.withLock {
                 try {
-                    autosaveJob?.cancel()
-                    autosaveJob = null
+                    val active = _workspaceState.value
+                    if (active.activeProjectId != projectId) return@withLock
+                    val deletingOpenFile = active.activeFileArea == area && active.activeFilePath == path
+                    if (!deletingOpenFile && !flushPendingSaveLocked()) {
+                        _dialogState.value = WorkspaceDialogState.DeleteFile(
+                            area, path, error = _workspaceState.value.feedbackMessage ?: "Save failed",
+                        )
+                        return@withLock
+                    }
                     val updatedMeta = projectRepository.deleteFile(projectId, area, path)
                     val projects = projectRepository.listProjects()
-                    val cur = _workspaceState.value
-                    val nextArea = if (cur.activeFileArea == area && cur.activeFilePath == path) {
-                        ProjectFileArea.SRC
+                    if (deletingOpenFile) {
+                        loadProjectIntoUiLocked(
+                            project = updatedMeta,
+                            allProjects = projects,
+                            requestedPath = updatedMeta.entryPoint,
+                            requestedArea = ProjectFileArea.SRC,
+                        )
                     } else {
-                        cur.activeFileArea
+                        // Preserve any edits made while the repository was deleting the other file.
+                        val files = projectRepository.listFiles(projectId, area)
+                        _workspaceState.update { current ->
+                            current.copy(
+                                projects = projects,
+                                activeEntryPoint = updatedMeta.entryPoint,
+                                srcFiles = if (area == ProjectFileArea.SRC) files else current.srcFiles,
+                                dataFiles = if (area == ProjectFileArea.DATA) files else current.dataFiles,
+                            )
+                        }
                     }
-                    val nextPath = if (cur.activeFileArea == area && cur.activeFilePath == path) {
-                        updatedMeta.entryPoint
-                    } else {
-                        cur.activeFilePath
-                    }
-                    loadProjectIntoUiLocked(
-                        project = updatedMeta,
-                        allProjects = projects,
-                        requestedPath = nextPath,
-                        requestedArea = nextArea,
-                    )
                     _dialogState.value = WorkspaceDialogState.None
                     _workspaceState.update { it.copy(feedbackMessage = "Deleted ${area.dirName}/$path") }
                 } catch (e: IllegalArgumentException) {
@@ -979,22 +989,27 @@ class MainViewModel(
         }
     }
 
-    suspend fun exportProjectArchiveToStream(outputStream: OutputStream): String {
-        val projectId = _workspaceState.value.activeProjectId
-        val projectName = _workspaceState.value.activeProjectName
+    private suspend fun savedProjectForExport() = withContext(Dispatchers.Main.immediate) {
         workspaceMutex.withLock {
-            flushPendingSaveLocked()
+            check(flushPendingSaveLocked()) { _workspaceState.value.feedbackMessage ?: "Save failed" }
+            _workspaceState.value
         }
-        projectArchiveManager.exportProjectToZip(projectId, outputStream)
-        return projectName
+    }
+
+    suspend fun exportProjectArchiveToStream(outputStream: OutputStream): String =
+        exportProjectArchive { outputStream }
+
+    suspend fun exportProjectArchive(openDestination: () -> OutputStream): String {
+        val project = savedProjectForExport()
+        withContext(Dispatchers.IO) {
+            openDestination().use { projectArchiveManager.exportProjectToZip(project.activeProjectId, it) }
+        }
+        return project.activeProjectName
     }
 
     suspend fun prepareProjectShareZip(cacheDir: File): File {
-        val projectId = _workspaceState.value.activeProjectId
-        workspaceMutex.withLock {
-            flushPendingSaveLocked()
-        }
-        return projectArchiveManager.exportProjectToCacheFile(projectId, cacheDir)
+        val project = savedProjectForExport()
+        return projectArchiveManager.exportProjectToCacheFile(project.activeProjectId, cacheDir)
     }
 
     // ---- Per-Project & Header Reflection / Capability Policy ----
@@ -1282,7 +1297,7 @@ class MainViewModel(
             workspaceMutex.withLock {
                 val projects = runCatching { projectRepository.listProjects() }.getOrElse { return@withLock }
                 val target = projects.firstOrNull { it.id == projectId } ?: return@withLock
-                flushPendingSaveLocked()
+                if (!flushPendingSaveLocked()) return@withLock
                 loadProjectIntoUiLocked(
                     project = target,
                     allProjects = projects,
@@ -1325,7 +1340,7 @@ class MainViewModel(
         val projectId = _workspaceState.value.activeProjectId
         viewModelScope.launch {
             workspaceMutex.withLock {
-                if (!flushPendingSaveLocked()) return@withLock
+                if (!flushPendingSaveLocked()) return@launch
             }
             startProjectInBackgroundInternal(projectId)
         }
@@ -1335,7 +1350,7 @@ class MainViewModel(
         viewModelScope.launch {
             if (_workspaceState.value.activeProjectId == projectId) {
                 workspaceMutex.withLock {
-                    flushPendingSaveLocked()
+                    if (!flushPendingSaveLocked()) return@launch
                 }
             }
             startProjectInBackgroundInternal(projectId)
@@ -1688,7 +1703,7 @@ class MainViewModel(
             }
         }.onFailure { err ->
             _workspaceState.update { it.copy(feedbackMessage = "Save failed: ${err.message}") }
-        }.isSuccess
+        }.isSuccess && _editorText.value == currentCode
     }
 
     companion object {
