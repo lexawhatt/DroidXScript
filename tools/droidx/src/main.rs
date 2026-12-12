@@ -152,10 +152,20 @@ fn tui() -> io::Result<()> {
     let worker = thread::spawn(move || worker(work, updates));
     let mut state = State::default();
     let mut screen = screen::Terminal::enter()?;
+    // A disconnected PTY can leave the event reader blocked even with a poll timeout.
+    // Keep the UI responsible for detecting hangup and ending the ADB session.
+    let (keys, input) = mpsc::sync_channel(16);
+    thread::spawn(move || {
+        while let Ok(event) = event::read() {
+            if keys.send(event).is_err() {
+                break;
+            }
+        }
+    });
     let mut next = Instant::now();
     let mut dirty = true;
     let mut scanning = false;
-    loop {
+    while io::stdin().is_terminal() && io::stdout().is_terminal() {
         for update in rx.try_iter() {
             if matches!(update, Update::Devices(_)) {
                 scanning = false;
@@ -178,11 +188,13 @@ fn tui() -> io::Result<()> {
             screen.render(&state)?;
             dirty = false;
         }
-        if !event::poll(Duration::from_millis(80))? {
-            continue;
-        }
+        let event = match input.recv_timeout(Duration::from_millis(80)) {
+            Ok(event) => event,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
         dirty = true;
-        let Event::Key(key) = event::read()? else {
+        let Event::Key(key) = event else {
             continue;
         };
         if key.kind != KeyEventKind::Press {
