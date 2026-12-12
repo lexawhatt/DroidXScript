@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -103,7 +104,7 @@ fun MainScreen(
     onShareProjectClick: () -> Unit,
     onPinProjectShortcutClick: () -> Unit = {},
     onOpenFile: (ProjectFileArea, String) -> Unit,
-    onNewFileClick: (ProjectFileArea) -> Unit,
+    onNewFileClick: (ProjectFileArea, String) -> Unit,
     onDuplicateFileClick: (ProjectFileArea, String) -> Unit,
     onRenameFileClick: (ProjectFileArea, String) -> Unit,
     onDeleteFileClick: (ProjectFileArea, String) -> Unit,
@@ -194,7 +195,7 @@ fun MainScreen(
                 onSelectSection = onSelectSection,
                 onSelectProject = onSelectProject,
                 onSelectFile = onOpenFile,
-                onNewFileClick = { onNewFileClick(ProjectFileArea.SRC) },
+                onNewFileClick = { onNewFileClick(ProjectFileArea.SRC, "") },
                 onNewProjectClick = onNewProjectClick,
                 onImportProjectZipClick = onImportProjectZipClick,
                 onCloseDrawer = { coroutineScope.launch { drawerState.close() } },
@@ -360,15 +361,15 @@ fun MainScreen(
                                     Tab(
                                         selected = activeProjectTab == tab,
                                         onClick = { onSelectProjectTab(tab) },
-                                        text = {
-                                            Text(
-                                                text = tabTitle,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(tagForTab(tab)),
-                                    )
+                                        modifier = Modifier.testTag(tagForTab(tab)).heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = tabTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
 
@@ -534,7 +535,7 @@ private fun ProjectPaneContent(
     showLatestOutputPreview: Boolean,
     onCodeChanged: (String) -> Unit,
     onOpenFile: (ProjectFileArea, String) -> Unit,
-    onNewFileClick: (ProjectFileArea) -> Unit,
+    onNewFileClick: (ProjectFileArea, String) -> Unit,
     onSaveClick: () -> Unit,
     onRunFileClick: () -> Unit,
     onRunEntryClick: () -> Unit,
@@ -573,7 +574,7 @@ private fun ProjectPaneContent(
             showLatestOutputPreview = showLatestOutputPreview,
             onCodeChanged = onCodeChanged,
             onOpenFile = onOpenFile,
-            onNewFileClick = { onNewFileClick(ProjectFileArea.SRC) },
+            onNewFileClick = { onNewFileClick(ProjectFileArea.SRC, "") },
             onSaveClick = onSaveClick,
             onRunFileClick = onRunFileClick,
             onRunEntryClick = onRunEntryClick,
