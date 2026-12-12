@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val rustCore = providers.gradleProperty("droidxRustCore").orNull == "true"
+
 android {
     namespace = "uz.droidxscript"
     compileSdk = 36
@@ -12,6 +14,7 @@ android {
         applicationId = "uz.droidxscript"
         minSdk = 26
         targetSdk = 34
+        buildConfigField("boolean", "RUST_CORE", "false")
         versionCode = 6
         versionName = "0.6.0-beta"
 
@@ -21,7 +24,13 @@ android {
         }
     }
 
+    sourceSets.getByName("test").java.srcDir("src/sharedTest/java")
+    sourceSets.getByName("androidTest").java.srcDir("src/sharedTest/java")
+
     buildTypes {
+        debug {
+            buildConfigField("boolean", "RUST_CORE", rustCore.toString())
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -41,11 +50,36 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+}
+
+if (rustCore) {
+    val libs = layout.buildDirectory.dir("generated/coreJni")
+    val buildAndroidCore = tasks.register<Exec>("buildAndroidCore") {
+        commandLine("bash", rootProject.file("tools/build-core.sh"), libs.get().asFile)
+        outputs.dir(libs)
+        // Cargo tracks its own inputs, including changes to the target linker.
+        outputs.upToDateWhen { false }
+    }
+    android.sourceSets.getByName("debug").jniLibs.srcDir(libs)
+    tasks.matching { it.name == "preDebugBuild" }.configureEach { dependsOn(buildAndroidCore) }
+
+    val buildHostCore = tasks.register<Exec>("buildHostCore") {
+        workingDir(rootProject.file("native"))
+        commandLine("cargo", "build", "--locked", "--release", "--target-dir", "target", "-p", "droidx-jni")
+    }
+    tasks.withType<Test>().matching { it.name == "testDebugUnitTest" }.configureEach {
+        dependsOn(buildHostCore)
+        systemProperty("java.library.path", rootProject.file("native/target/release").absolutePath)
+        inputs.dir(rootProject.file("native/core/src"))
+        inputs.dir(rootProject.file("native/android/src"))
+        inputs.file(rootProject.file("native/Cargo.lock"))
     }
 }
 

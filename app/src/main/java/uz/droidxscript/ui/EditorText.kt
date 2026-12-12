@@ -42,5 +42,9 @@ internal fun findMatchesKotlin(text: String, query: String, caseSensitive: Boole
     return matches.copyOf(count)
 }
 
-internal fun findEditorMatches(text: String, query: String, exact: Boolean, limit: Int = Int.MAX_VALUE) =
-    findMatchesKotlin(text, query, exact, limit)
+internal fun findEditorMatches(text: String, query: String, exact: Boolean, limit: Int = Int.MAX_VALUE): IntArray {
+    if (text.length >= 4096 && query.isNotEmpty() && (!exact || query.length >= 32)) {
+        NativeCore.find(text, query, exact, limit)?.let { return it }
+    }
+    return findMatchesKotlin(text, query, exact, limit)
+}

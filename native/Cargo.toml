@@ -1,0 +1,7 @@
+[workspace]
+members = ["core", "android"]
+resolver = "2"
+
+[profile.release]
+lto = "thin"
+strip = true
