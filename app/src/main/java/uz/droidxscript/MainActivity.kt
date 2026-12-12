@@ -38,10 +38,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var exportProjectZipLauncher: ActivityResultLauncher<String>
     private lateinit var importProjectZipLauncher: ActivityResultLauncher<Array<String>>
 
+    private var pendingArchiveProjectId: String? = null
     private var pendingExportTarget: Triple<String, ProjectFileArea, String>? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingArchiveProjectId = savedInstanceState?.getString(ARCHIVE_PROJECT_ID)
+        savedInstanceState?.getStringArray(FILE_EXPORT_TARGET)?.let { (id, area, path) ->
+            pendingExportTarget = Triple(id, ProjectFileArea.valueOf(area), path)
+        }
         val app = application as MainApplication
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
@@ -67,8 +72,10 @@ class MainActivity : ComponentActivity() {
         exportProjectZipLauncher = registerForActivityResult(
             ActivityResultContracts.CreateDocument("application/zip")
         ) { uri ->
-            if (uri != null) {
-                handleExportProjectZipUri(uri)
+            val id = pendingArchiveProjectId
+            pendingArchiveProjectId = null
+            if (uri != null && id != null) {
+                handleExportProjectZipUri(uri, id)
             }
         }
         importProjectZipLauncher = registerForActivityResult(
@@ -161,7 +168,9 @@ class MainActivity : ComponentActivity() {
                             importProjectZipLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
                         },
                         onExportProjectZipClick = {
-                            val name = mainViewModel.workspaceState.value.activeProjectName
+                            val project = mainViewModel.workspaceState.value
+                            pendingArchiveProjectId = project.activeProjectId
+                            val name = project.activeProjectName
                                 .replace(Regex("[^A-Za-z0-9._-]"), "_")
                                 .ifBlank { "project" }
                             exportProjectZipLauncher.launch("$name.droidx.zip")
@@ -301,10 +310,10 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun handleExportProjectZipUri(uri: Uri) {
+    private fun handleExportProjectZipUri(uri: Uri, projectId: String) {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
-                mainViewModel.exportProjectArchive {
+                mainViewModel.exportProjectArchive(projectId) {
                     contentResolver.openOutputStream(uri, "wt")
                         ?: contentResolver.openOutputStream(uri)
                         ?: throw IllegalStateException("Unable to open destination ZIP")
@@ -459,6 +468,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(ARCHIVE_PROJECT_ID, pendingArchiveProjectId)
+        pendingExportTarget?.let { (id, area, path) ->
+            outState.putStringArray(FILE_EXPORT_TARGET, arrayOf(id, area.name, path))
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (::mainViewModel.isInitialized) {
@@ -475,6 +492,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val ARCHIVE_PROJECT_ID = "archive_project_id"
+        private const val FILE_EXPORT_TARGET = "file_export_target"
         private const val MAX_IMPORT_FILE_BYTES = 512 * 1024
         const val EXTRA_OPEN_SECTION = "open_section"
         const val SECTION_EXTRA_BACKGROUND = "BACKGROUND"

@@ -1,6 +1,7 @@
 package uz.droidxscript.projects
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -699,36 +700,55 @@ class ProjectRepository(
             )
 
             val projectDir = resolveProjectDirLocked(id)
-            ensureProjectStructureLocked(projectDir)
-            writeTextAtomicLocked(File(projectDir, PROJECT_META_FILE), meta.toJson().toString(2))
-            writeTextAtomicLocked(File(projectDir, POLICY_FILE), policy.toJson().toString(2))
+            // Only roll back a directory created by this import.
+            check(projectDir.mkdir()) { "Unable to create the imported project directory" }
+            try {
+                ensureProjectStructureLocked(projectDir)
+                writeTextAtomicLocked(File(projectDir, PROJECT_META_FILE), meta.toJson().toString(2))
+                writeTextAtomicLocked(File(projectDir, POLICY_FILE), policy.toJson().toString(2))
 
-            for ((rel, bytes) in finalSrcFiles) {
-                val clean = normalizeRelativePath(rel)
-                val target = resolveAreaFileLocked(projectDir, ProjectFileArea.SRC, clean)
-                writeBytesAtomicLocked(target, bytes)
-            }
-            for ((rel, bytes) in dataFiles) {
-                val clean = normalizeRelativePath(rel)
-                val target = resolveAreaFileLocked(projectDir, ProjectFileArea.DATA, clean)
-                writeBytesAtomicLocked(target, bytes)
-            }
+                for ((rel, bytes) in finalSrcFiles) {
+                    val clean = normalizeRelativePath(rel)
+                    val target = resolveAreaFileLocked(projectDir, ProjectFileArea.SRC, clean)
+                    writeBytesAtomicLocked(target, bytes)
+                }
+                for ((rel, bytes) in dataFiles) {
+                    val clean = normalizeRelativePath(rel)
+                    val target = resolveAreaFileLocked(projectDir, ProjectFileArea.DATA, clean)
+                    writeBytesAtomicLocked(target, bytes)
+                }
 
-            entries.add(meta)
-            writeIndexLocked(entries)
+                entries.add(meta)
+                writeIndexLocked(entries)
+            } catch (t: Throwable) {
+                projectDir.deleteRecursively()
+                throw t
+            }
             meta
         }
     }
 
-    internal suspend fun snapshotForArchive(
-        projectId: String,
-    ): Pair<ProjectMetadata, ProjectPolicy> = withContext(Dispatchers.IO) {
+    internal suspend fun snapshotForArchive(projectId: String): ProjectArchiveSnapshot = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val entries = ensureInitializedLocked()
-            val meta = requireProjectLocked(projectId, entries)
-            val projectDir = resolveProjectDirLocked(projectId)
-            val policy = readPolicyLocked(projectDir)
-            meta to policy
+            val meta = requireProjectLocked(projectId, ensureInitializedLocked())
+            val dir = resolveProjectDirLocked(projectId)
+            val snapshot = ProjectArchiveSnapshot(meta.name)
+            snapshot.add(PROJECT_META_FILE, meta.toJson().toString(2).toByteArray())
+            snapshot.add(POLICY_FILE, readPolicyLocked(dir).toJson().toString(2).toByteArray())
+            // Read the index once. Do not call the public file APIs while holding the mutex.
+            fun capture(area: ProjectFileArea) {
+                for (entry in listAreaFilesLocked(dir, area, requireReadable = true)) {
+                    ensureActive()
+                    val path = normalizeRelativePath(entry.relativePath)
+                    val file = resolveAreaFileLocked(dir, area, path)
+                    require(file.length() <= MAX_PROJECT_FILE_BYTES) { "File too large for export: $path" }
+                    snapshot.add("${area.dirName}/$path", file.readBytes())
+                }
+            }
+            capture(ProjectFileArea.SRC)
+            // droidx.fs writes through a separate store. Only hold its lock while reading data/.
+            fileStoreForProject(projectId).withStableFiles { capture(ProjectFileArea.DATA) }
+            snapshot
         }
     }
 
@@ -955,7 +975,11 @@ class ProjectRepository(
         return target
     }
 
-    private fun listAreaFilesLocked(projectDir: File, area: ProjectFileArea): List<ProjectFileEntry> {
+    private fun listAreaFilesLocked(
+        projectDir: File,
+        area: ProjectFileArea,
+        requireReadable: Boolean = false,
+    ): List<ProjectFileEntry> {
         val areaRoot = File(projectDir, area.dirName)
         if (!areaRoot.exists() || !areaRoot.isDirectory) return emptyList()
         val rootCanon = areaRoot.canonicalPath
@@ -964,11 +988,15 @@ class ProjectRepository(
         stack.addLast(areaRoot)
         while (stack.isNotEmpty()) {
             val cur = stack.removeLast()
-            val children = cur.listFiles() ?: continue
+            val children = cur.listFiles()
+            if (children == null) {
+                check(!requireReadable) { "Cannot read project folder: ${cur.name}" }
+                continue
+            }
             for (child in children) {
                 if (child.isDirectory) {
                     stack.addLast(child)
-                } else if (child.isFile && !child.name.endsWith(".tmp") && !child.name.endsWith(".droidx.tmp")) {
+                } else if (child.isFile && !child.name.endsWith(".droidx.tmp")) {
                     val rel = child.canonicalPath.removePrefix("$rootCanon${File.separator}")
                         .replace(File.separatorChar, '/')
                     out.add(
@@ -999,7 +1027,7 @@ class ProjectRepository(
             for (child in children) {
                 if (child.isDirectory) {
                     stack.addLast(child)
-                } else if (child.isFile && !child.name.endsWith(".tmp") && !child.name.endsWith(".droidx.tmp")) {
+                } else if (child.isFile && !child.name.endsWith(".droidx.tmp")) {
                     val len = child.length()
                     if (len > MAX_PROJECT_FILE_BYTES || copiedBytes + len > MAX_COPY_TOTAL_BYTES) continue
                     val rel = child.canonicalPath.removePrefix("$sourceCanon${File.separator}")
