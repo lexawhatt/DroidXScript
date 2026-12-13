@@ -18,6 +18,12 @@ The [background and bridge branch](https://github.com/lexawhatt/DroidXScript/tre
 
 The [device checks](app/src/androidTest/java/uz/droidxscript/BackgroundRecoveryTest.kt) reproduced the stale recovery entry and measured the original console history. They also cover cancelling a retry, eight immediate start/stop cycles, and a successful retry with edited code. The last case verifies the stop hook ran and checks that its timer and lifecycle handler were released. These checks inspect persisted IDs without killing the system service or rebooting the device.
 
+### Verification on Android 13 and 15
+
+The full Review build at `5b0f600` passed 140 JVM tests. On the Xiaomi 2201116TG, the 18-case runtime command passed. The subsequent 33-case command recorded 24 passes and nine UI failures with the phone locked. The failed checks required a visible app window. The separate Kotlin branch passed 119 JVM tests.
+
+The Android 15 x86-64 Pixel 5 emulator ran the Kotlin implementation. Its WebView 124 exposed promise return, console messaging and isolate termination without MessagePort. The terminal fixture originally awaited an unavailable timer and returned to READY too soon. The revised fixture waits for an approved Stop using a pending promise on that engine. The app still uses the same execution and approval logic. All 15 Review UI cases passed on the emulator after the fixture change. This result is separate from the physical phone run.
+
 ### Android bridge measurements
 
 The [benchmark](app/src/androidTest/java/uz/droidxscript/BridgeTrafficBenchmark.kt) ran on a Xiaomi 2201116TG with Android 13. Each build ran in three instrumentation processes with five warmups and 15 measured batches per process. The table reports medians over 45 batches per workload and build.

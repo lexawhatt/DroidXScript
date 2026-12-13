@@ -47,7 +47,18 @@ class ReviewTerminalTest {
         check(original.projects.none { it.id == id })
         try {
             rule.waitUntil(15000) { model.activeProjectSnapshot.value.status == RuntimeStatus.READY }
-            rule.runOnIdle { model.onCodeChanged("console.log('terminal fixture'); await droidx.time.sleep(20000);") }
+            val capabilities = model.activeProjectSnapshot.value.capabilities
+            val waitForStop = if (capabilities.bridgeAvailable) {
+                "await droidx.time.sleep(20000);"
+            } else {
+                // Older WebViews can terminate a pending promise but have no timer bridge.
+                assumeTrue(
+                    "The terminal fixture needs console output and a stoppable promise without MessagePort",
+                    capabilities.consoleMessaging && capabilities.promiseReturn && capabilities.canStopIsolate,
+                )
+                "await new Promise(() => {});"
+            }
+            rule.runOnIdle { model.onCodeChanged("console.log('terminal fixture'); $waitForStop") }
             assertEquals(0, request("run").getJSONArray("logs").length())
             assertTrue(request("link").getBoolean("pending"))
             choose("Allow")
@@ -87,6 +98,13 @@ class ReviewTerminalTest {
             assertEquals(name, request("status").getString("project"))
         } finally {
             if (model.workspaceState.value.activeProjectId == id) {
+                // A failed assertion can leave the fixture promise pending indefinitely.
+                rule.runOnIdle {
+                    val runtime = model.activeProjectSnapshot.value
+                    if (runtime.status == RuntimeStatus.EXECUTING && runtime.capabilities.canStopIsolate) {
+                        model.stopActiveProject()
+                    }
+                }
                 rule.waitUntil(25000) { model.activeProjectSnapshot.value.status != RuntimeStatus.EXECUTING }
                 rule.runOnIdle {
                     check(model.workspaceState.value.activeProjectId == id)

@@ -49,3 +49,5 @@ tools/review-device.sh test
 ```
 
 The Android test creates a temporary project, checks access before and after approval, rejects a second client, cancels one run, runs a known script, reads its output, checks the stop operation and disconnects. It removes its own project and restores the previous selection.
+
+On devices with a working MessagePort bridge, the test waits in `droidx.time.sleep`. Without MessagePort, returning a pending JavaScript promise holds execution until the approved Stop request. That path needs promise return, isolate termination and console messaging. The test reports an unmet assumption if the engine supports neither fixture. A failed assertion triggers cleanup of any stoppable fixture before removing its temporary project.
