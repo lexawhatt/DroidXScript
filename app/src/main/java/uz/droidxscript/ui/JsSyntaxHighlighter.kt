@@ -26,7 +26,7 @@ data class JsToken(
     val type: JsTokenType,
 )
 
-private val JS_KEYWORDS = setOf(
+internal val JS_KEYWORDS = setOf(
     "async", "await", "break", "case", "catch", "class", "const", "continue",
     "debugger", "default", "delete", "do", "else", "export", "extends", "finally",
     "for", "from", "function", "if", "import", "in", "instanceof", "let",
@@ -34,11 +34,11 @@ private val JS_KEYWORDS = setOf(
     "try", "typeof", "var", "void", "while", "with", "yield",
 )
 
-private val JS_LITERALS = setOf(
+internal val JS_LITERALS = setOf(
     "true", "false", "null", "undefined", "NaN", "Infinity",
 )
 
-private val JS_BUILTINS = setOf(
+internal val JS_BUILTINS = setOf(
     "console", "droidx", "require", "module", "exports", "globalThis",
     "Promise", "JSON", "Math", "Date", "Object", "Array", "Map", "Set",
     "Error", "TypeError", "RangeError", "SyntaxError", "RegExp",
@@ -47,7 +47,7 @@ private val JS_BUILTINS = setOf(
     "atob", "btoa", "parseInt", "parseFloat", "isNaN", "isFinite",
 )
 
-private const val MAX_HIGHLIGHT_CHARS = 50_000
+internal const val MAX_HIGHLIGHT_CHARS = 50_000
 
 private val NAMED_STACK_LINE_REGEX = Regex("""(?:\bat\s+|\(|^)([A-Za-z0-9_./-]+\.(?:js|cjs|mjs)):(\d+)(?::\d+)?\)?""", RegexOption.MULTILINE)
 private val STACK_LINE_REGEX = Regex("""(?:<anonymous>|eval(?:uate)?):(\d+)(?::\d+)?""")
@@ -57,6 +57,13 @@ private val WORD_LINE_REGEX = Regex("""\bline\s+(\d+)\b""", RegexOption.IGNORE_C
  * Lightweight zero-dependency single-pass JavaScript tokenizer for Compose syntax highlighting.
  */
 fun tokenizeJavaScript(code: String): List<JsToken> {
+    if (code.length in 4096..MAX_HIGHLIGHT_CHARS) {
+        NativeCore.tokens(code)?.let { return it }
+    }
+    return tokenizeJavaScriptKotlin(code)
+}
+
+internal fun tokenizeJavaScriptKotlin(code: String): List<JsToken> {
     if (code.isEmpty() || code.length > MAX_HIGHLIGHT_CHARS) return emptyList()
     val tokens = ArrayList<JsToken>(minOf(code.length / 4 + 8, 4096))
     val len = code.length
