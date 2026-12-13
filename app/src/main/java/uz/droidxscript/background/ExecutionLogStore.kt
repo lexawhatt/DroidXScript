@@ -71,7 +71,9 @@ class ExecutionLogStore(
     private val maxLogBytesPerRun: Int = DEFAULT_MAX_LOG_BYTES_PER_RUN,
 ) {
     private val truncationMarker = "[SYSTEM] Log truncated\n".toByteArray(Charsets.UTF_8)
-    private val projectLocks = ConcurrentHashMap<String, Any>()
+    // Fixed stripes avoid keeping deleted project IDs and never replace a lock
+    // while a writer still owns it. Collisions serialize unrelated log writes.
+    private val projectLocks = Array(64) { Any() }
     private val truncatedRuns = ConcurrentHashMap.newKeySet<String>()
 
     fun startRun(
@@ -195,7 +197,8 @@ class ExecutionLogStore(
         }
     }
 
-    private fun lockFor(projectId: String): Any = projectLocks.computeIfAbsent(projectId) { Any() }
+    private fun lockFor(projectId: String): Any =
+        projectLocks[Math.floorMod(projectId.hashCode(), projectLocks.size)]
 
     private fun logsDirFor(projectId: String): File {
         require(SAFE_ID_REGEX.matches(projectId)) { "Invalid project id: $projectId" }
