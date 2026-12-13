@@ -1,4 +1,20 @@
-# Experimental Rust core
+# Runtime and Rust Core integration
+
+This review build combines [the runtime fixes](https://github.com/lexawhatt/DroidXScript/tree/94007cb) and [the optional Rust core](https://github.com/lexawhatt/DroidXScript/tree/de08844). The history below describes the original Rust experiment. Use the individual branches when reviewing changes for upstream.
+
+## Runtime checks on 13 December 2026
+
+| Before | Combined build |
+| --- | --- |
+| A reset after failed initialization could close the sandbox used by a sibling project. | A reset replaces the caller's isolate. The test reads the sibling's existing global value after recovery. |
+| A reopened project could reuse an old session ID. Cleanup could run twice. | Each session has a distinct ID within the process and owns its resource cleanup. |
+| Cancelled preparation could run a script or leave a session busy. A failed source read could execute stale modules. | Cancellation skips execution and permits a retry. Source read failures stop the run. Unchanged sources skip repeated byte size checks. |
+
+The lifecycle changes use Kotlin. Rust handles eligible editor searches and highlighting when enabled. A debug build at `5422efe` passed six Rust tests, 119 JVM tests and 26 Android tests on a Xiaomi 2201116TG running Android 13. The device tests included six Kotlin and Rust parity cases, 13 runtime and project cases, and seven editor, file browser and save cases.
+
+The device build used a local Gradle override for the isolated package `uz.droidxscript.review`. Both review APKs share that package, so installing one replaces the other. This branch excludes the separate ADB terminal and archive transfer work.
+
+## Original Rust Core experiment
 
 This branch starts at [upstream PR 1](https://github.com/OOPCode/DroidXScript/pull/1), commit `2fb114c`. It can be reviewed independently of the archive fixes, ADB terminal and other work in the fork.
 
@@ -17,7 +33,7 @@ The [core](native/core/src/lib.rs) has no dependencies and forbids unsafe Rust. 
 
 - Search uses Rust from 4,096 UTF-16 units through 524,288 units for case-insensitive ASCII requests or exact queries of at least 32 units. Case-insensitive Unicode matching stays with Kotlin. Small files and short exact searches stay with Kotlin because native copies have a fixed cost.
 - Highlighting uses Rust between 4,096 and 50,000 units. Shorter inputs use Kotlin. The existing highlighter skips longer inputs. The scanner follows the upstream editor's permissive rules for incomplete snippets. It does not determine whether a script is safe or valid to execute.
-- The runtime, bridge, project storage, Android permissions, script execution and Compose rendering are unchanged.
+- The original Rust experiment left the runtime, bridge, storage, permissions, script execution and Compose rendering unchanged.
 
 ## Reproduce the checks
 
