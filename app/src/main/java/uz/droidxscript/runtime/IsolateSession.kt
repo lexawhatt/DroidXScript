@@ -65,7 +65,6 @@ class IsolateSession(
     }
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lifecycleMutex = Mutex()
-    private val activeExecutionGen = AtomicLong(0L)
     private val isolateGeneration = AtomicLong(0L)
     private val consoleEntryId = AtomicLong(0L)
     private val startedAtMs = AtomicLong(0L)
@@ -76,7 +75,7 @@ class IsolateSession(
     private var activeSandbox: JavaScriptSandbox? = null
 
     @Volatile
-    private var activeIsolate: JavaScriptIsolate? = null
+    private var activeIsolate: IsolateState? = null
 
     @Volatile
     private var activeBridge: DroidXBridge? = null
@@ -84,14 +83,13 @@ class IsolateSession(
     @Volatile
     private var activeSessionId: String? = null
 
-    @Volatile
-    private var lastSyncedModules: Map<String, String>? = null
-
-    @Volatile
-    private var lastSyncedModulesEnabled: Boolean? = null
-
-    @Volatile
-    private var lastSyncedCurrentFile: String? = null
+    // A suspended sync can resume after Reset. Keep all writes with the isolate
+    // that received them, even if a replacement is already running.
+    private class IsolateState(val isolate: JavaScriptIsolate) {
+        var lastSyncedModules: Map<String, String>? = null
+        var lastSyncedModulesEnabled: Boolean? = null
+        var lastSyncedCurrentFile: String? = null
+    }
 
     @Volatile
     private var closedByCaller: Boolean = false
@@ -124,7 +122,7 @@ class IsolateSession(
             appendConsole(ConsoleLevel.SYSTEM, "> ${code.trimEnd()}")
         }
         return sessionScope.async {
-            val isolateToRun: JavaScriptIsolate
+            val isolateToRun: IsolateState
             val executionGeneration: Long
 
             lifecycleMutex.withLock {
@@ -146,17 +144,10 @@ class IsolateSession(
                     appendConsole(ConsoleLevel.ERROR, "${err.errorName}: ${err.message}")
                     return@async err
                 }
-                val currentGen = isolateGeneration.get()
-                if (!activeExecutionGen.compareAndSet(0L, currentGen)) {
-                    val err = ExecutionResult.Failure(
-                        errorName = "ExecutionBusy",
-                        message = "Another script evaluation is currently in progress",
-                    )
-                    appendConsole(ConsoleLevel.WARN, err.message)
-                    return@async err
-                }
+                // READY -> EXECUTING and the generation capture are atomic under
+                // lifecycleMutex. A second run can only enter after READY or a reset.
                 isolateToRun = isolate
-                executionGeneration = currentGen
+                executionGeneration = isolateGeneration.get()
                 updateSnapshot(
                     status = RuntimeStatus.EXECUTING,
                     statusMessage = "Executing ${labelProvider()}...",
@@ -165,11 +156,21 @@ class IsolateSession(
 
             executionCount.incrementAndGet()
             val result = try {
-                syncWorkspaceModulesIfNeeded(isolateToRun)
-                syncCurrentFileIfNeeded(isolateToRun, filename)
-                scriptExecutor.execute(isolate = isolateToRun, code = code, filename = filename)
-            } finally {
-                activeExecutionGen.compareAndSet(executionGeneration, 0L)
+                isolateToRun.syncWorkspaceModulesIfNeeded()
+                isolateToRun.syncCurrentFileIfNeeded(filename)
+                scriptExecutor.execute(isolate = isolateToRun.isolate, code = code, filename = filename)
+            } catch (ce: CancellationException) {
+                lifecycleMutex.withLock {
+                    if (executionGeneration == isolateGeneration.get()) {
+                        restoreReadyIfExecuting()
+                    }
+                }
+                throw ce
+            } catch (e: Exception) {
+                ExecutionResult.Failure(
+                    errorName = "ExecutionError",
+                    message = e.message ?: "Failed to execute script",
+                )
             }
 
             lifecycleMutex.withLock {
@@ -187,7 +188,7 @@ class IsolateSession(
                     val deadSandbox = activeSandbox
                     closeIsolateAndBridgeInternal()
                     if (result.errorName == "SandboxDead") {
-                        sandboxProvider.closeSandboxIfMatches(deadSandbox)
+                        deadSandbox?.let(sandboxProvider::closeSandboxIfMatches)
                     }
                     updateSnapshot(
                         status = RuntimeStatus.TERMINATED,
@@ -202,17 +203,23 @@ class IsolateSession(
                         statusMessage = "Isolate terminated: ${result.message}",
                     )
                     onExternalTermination?.invoke("Isolate terminated: ${result.message}")
-                } else if (_snapshot.value.status == RuntimeStatus.EXECUTING) {
-                    val caps = _snapshot.value.capabilities
-                    updateSnapshot(
-                        status = RuntimeStatus.READY,
-                        statusMessage = readyMessageFor(caps),
-                    )
+                } else {
+                    restoreReadyIfExecuting()
                 }
             }
 
             result
         }.await()
+    }
+
+    private fun restoreReadyIfExecuting() {
+        val current = _snapshot.value
+        if (current.status == RuntimeStatus.EXECUTING) {
+            updateSnapshot(
+                status = RuntimeStatus.READY,
+                statusMessage = readyMessageFor(current.capabilities),
+            )
+        }
     }
 
     suspend fun stopExecution() {
@@ -223,12 +230,11 @@ class IsolateSession(
                 }
                 val caps = _snapshot.value.capabilities
                 isolateGeneration.incrementAndGet()
-                activeExecutionGen.set(0L)
                 val usedSandbox = activeSandbox
                 closeIsolateAndBridgeInternal()
 
                 if (!caps.isolateTermination) {
-                    sandboxProvider.closeSandboxIfMatches(usedSandbox)
+                    usedSandbox?.let(sandboxProvider::closeSandboxIfMatches)
                     appendConsole(
                         ConsoleLevel.SYSTEM,
                         "Per-isolate termination unsupported; sandbox restarted.",
@@ -252,13 +258,9 @@ class IsolateSession(
         sessionScope.async {
             lifecycleMutex.withLock {
                 isolateGeneration.incrementAndGet()
-                activeExecutionGen.set(0L)
-                val usedSandbox = activeSandbox
+                // A failed session has already detached. Only a confirmed sandbox death
+                // or Stop on older engines should take down the shared sandbox.
                 closeIsolateAndBridgeInternal()
-                val status = _snapshot.value.status
-                if (status == RuntimeStatus.FAILED || status == RuntimeStatus.TERMINATED) {
-                    sandboxProvider.closeSandboxIfMatches(usedSandbox)
-                }
                 initializeInternal()
             }
         }.await()
@@ -336,7 +338,6 @@ class IsolateSession(
     fun close() {
         closedByCaller = true
         isolateGeneration.incrementAndGet()
-        activeExecutionGen.set(0L)
         closeIsolateAndBridgeInternal()
         sessionScope.cancel()
         callbackExecutor.shutdownNow()
@@ -383,6 +384,11 @@ class IsolateSession(
                 statusMessage = readyMessageFor(caps),
             )
         } catch (ce: CancellationException) {
+            isolateGeneration.incrementAndGet()
+            closeIsolateAndBridgeInternal()
+            if (!closedByCaller) {
+                updateSnapshot(RuntimeStatus.TERMINATED, statusMessage = "Initialization cancelled")
+            }
             throw ce
         } catch (t: Throwable) {
             if (closedByCaller) return
@@ -391,7 +397,7 @@ class IsolateSession(
             val deadSandbox = activeSandbox
             closeIsolateAndBridgeInternal()
             if (t is SandboxDeadException) {
-                sandboxProvider.closeSandboxIfMatches(deadSandbox)
+                deadSandbox?.let(sandboxProvider::closeSandboxIfMatches)
             }
             val reason = t.message?.takeIf { it.isNotBlank() } ?: (t::class.simpleName ?: "Initialization error")
             val message = "Runtime initialization failed: $reason"
@@ -411,11 +417,11 @@ class IsolateSession(
             restartCount.incrementAndGet()
         }
         startedAtMs.set(System.currentTimeMillis())
-        val sessionId = if (sessionPrefix.isBlank()) "$ownerId#$gen" else "$sessionPrefix:$ownerId#$gen"
+        // Reopening a project creates a new IsolateSession with its own generation counter.
+        // Late cleanup from the old object must never target the new session's resources.
+        val serial = nextSessionId.incrementAndGet()
+        val sessionId = if (sessionPrefix.isBlank()) "$ownerId#$serial" else "$sessionPrefix:$ownerId#$serial"
         activeSessionId = sessionId
-        lastSyncedModules = null
-        lastSyncedModulesEnabled = null
-        lastSyncedCurrentFile = null
 
         val sessionPolicy = if (useSessionReflectionPolicy) policyProvider().toReflectionPolicy() else null
         reflectionRuntime.beginSession(sessionId, sessionPolicy)
@@ -429,7 +435,7 @@ class IsolateSession(
         }
 
         val isolate = connectedSandbox.createIsolate(params)
-        activeIsolate = isolate
+        activeIsolate = IsolateState(isolate)
 
         isolate.addOnTerminatedCallback(callbackExecutor) { terminationInfo ->
             sessionScope.launch {
@@ -452,12 +458,6 @@ class IsolateSession(
                     }
                 },
                 sessionId = sessionId,
-                onSessionClosed = { closedSessionId ->
-                    timerManager.releaseSession(closedSessionId)
-                    uiCoordinator.cancelSession(closedSessionId)
-                    reflectionRuntime.releaseSession(closedSessionId)
-                    onSessionClosedExtra?.invoke(closedSessionId)
-                },
                 capabilityChecker = { namespace ->
                     if (useSessionReflectionPolicy) {
                         policyProvider().isNamespaceAllowed(namespace)
@@ -508,7 +508,7 @@ class IsolateSession(
         }
     }
 
-    private suspend fun syncCurrentFileIfNeeded(isolate: JavaScriptIsolate, filename: String?) {
+    private suspend fun IsolateState.syncCurrentFileIfNeeded(filename: String?) {
         val target = filename?.trim().orEmpty()
         if (lastSyncedCurrentFile == target) return
         runCatching {
@@ -520,7 +520,7 @@ class IsolateSession(
         }
     }
 
-    private suspend fun syncWorkspaceModulesIfNeeded(isolate: JavaScriptIsolate) {
+    private suspend fun IsolateState.syncWorkspaceModulesIfNeeded() {
         val modulesAllowed = !useSessionReflectionPolicy || policyProvider().isNamespaceAllowed("modules")
         if (lastSyncedModulesEnabled != modulesAllowed) {
             runCatching {
@@ -536,11 +536,9 @@ class IsolateSession(
             return
         }
 
-        val allSources = runCatching { moduleSnapshotProvider() }
-            .getOrElse { err ->
-                Log.w(TAG, "Failed loading module snapshot for '$ownerId'", err)
-                return
-            }
+        // A failed read must stop this run. Otherwise require() can load the
+        // previous snapshot even after the user has changed or removed a file.
+        val allSources = moduleSnapshotProvider()
 
         val bounded = LinkedHashMap<String, String>(allSources.size)
         val skippedOversized = ArrayList<String>()
@@ -591,11 +589,10 @@ class IsolateSession(
         lifecycleMutex.withLock {
             if (gen != isolateGeneration.get()) return
             isolateGeneration.incrementAndGet()
-            activeExecutionGen.set(0L)
             val deadSandbox = activeSandbox
             closeIsolateAndBridgeInternal()
             if (info.status == TerminationInfo.STATUS_SANDBOX_DEAD) {
-                sandboxProvider.closeSandboxIfMatches(deadSandbox)
+                deadSandbox?.let(sandboxProvider::closeSandboxIfMatches)
             }
             val message = "Isolate terminated (${info.statusString}): ${info.message}"
             appendConsole(ConsoleLevel.ERROR, message)
@@ -664,6 +661,9 @@ class IsolateSession(
         return activeIsolate != null && sb != null && sb === sandboxProvider.currentSandbox()
     }
 
+    // close() can also run outside lifecycleMutex. Release resources once, even
+    // when a bridge was unavailable or its attachment failed.
+    @Synchronized
     private fun closeIsolateAndBridgeInternal() {
         val closingSessionId = activeSessionId
         activeSessionId = null
@@ -685,7 +685,7 @@ class IsolateSession(
         }
 
         try {
-            activeIsolate?.close()
+            activeIsolate?.isolate?.close()
         } catch (t: Throwable) {
             Log.w(TAG, "Failed closing isolate for '$ownerId'", t)
         } finally {
@@ -694,6 +694,7 @@ class IsolateSession(
     }
 
     companion object {
+        private val nextSessionId = AtomicLong()
         private const val TAG = "DroidXSession"
         private const val MIN_HEAP_BYTES = 16L * 1024 * 1024
         private const val DEFAULT_MAX_HEAP_BYTES = 64L * 1024 * 1024
