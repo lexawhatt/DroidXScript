@@ -2,6 +2,13 @@
 
 All notable changes to **DroidXScript** are documented in this file.
 
+## [Unreleased]
+
+### Added & Improved
+- **Mobile Workspace & File Browser (PR #1)**: Nested folder browsing and scoped file/folder creation, descendant search, sortable project file listings, and preserved module extensions with source creation limits.
+- **Mobile Code Editor UX (PR #1)**: Caret auto-scroll visibility when the soft keyboard opens, searchable line navigation, shared UTF-16 line/match indexing, and preserving pending unsaved edits when deleting another project file.
+- **Documentation & Licensing**: Rewrote `README.md` for end users and contributors, switched `LICENSE` to GNU General Public License v2.0 (GPL-2.0), and added GitHub community health files (`CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and PR templates).
+
 ## [0.6.0-beta] — 2026-12-12 — Phase 6 & Hardening Pass
 
 ### Added

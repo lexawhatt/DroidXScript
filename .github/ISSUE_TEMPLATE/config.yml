@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability Report
+    url: https://github.com/OOPCode/DroidXScript/security/advisories/new
+    about: Please report security vulnerabilities privately via GitHub Security Advisories.
+  - name: Documentation & API Reference
+    url: https://github.com/OOPCode/DroidXScript/blob/master/docs/JS_API_REFERENCE.md
+    about: Browse the full JavaScript API reference and scripting guides.
