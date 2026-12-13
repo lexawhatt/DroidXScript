@@ -539,6 +539,8 @@ class IsolateSession(
         // A failed read must stop this run. Otherwise require() can load the
         // previous snapshot even after the user has changed or removed a file.
         val allSources = moduleSnapshotProvider()
+        // Unchanged, fully loaded snapshots need no UTF-8 size checks or map rebuild.
+        if (allSources == lastSyncedModules) return
 
         val bounded = LinkedHashMap<String, String>(allSources.size)
         val skippedOversized = ArrayList<String>()
