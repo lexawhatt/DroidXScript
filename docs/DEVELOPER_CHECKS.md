@@ -16,7 +16,7 @@ tools/review-device.sh open
 tools/review-device.sh logs
 ```
 
-The test command verifies both APK package names before installing them, then runs 15 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest`, `ProjectTransferTest` and `ReplDraftTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
+The test command verifies both APK package names before installing them, then runs 28 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest`, `ProjectTransferTest`, `ReplDraftTest`, `RuntimeLifecycleTest` and `ProjectAndReplIntegrationTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
 
 Enable a software keyboard for the compact layout tests. To reproduce the five panel images in the change log, use a portrait test device with at least 1,008 pixels of usable width. The captures contain only the test fixture and are stored in the review app cache.
 
@@ -28,6 +28,27 @@ do
     adb exec-out run-as uz.droidxscript.review cat "cache/$panel.png" > "build/review-evidence/$panel.png"
 done
 ```
+
+## Runtime lifecycle and module timing
+
+Run the 13 project, REPL and lifecycle cases without opening the keyboard or exercising the editor.
+
+```sh
+tools/review-device.sh test-runtime
+```
+
+This command installs both isolated packages. The tests create temporary sessions and projects, inject read failures and cancellations, and verify that a late result cannot affect a replacement session. The Stop case needs AndroidX JavaScriptEngine support for bridge messaging and per-isolate termination.
+
+After installation, measure repeated execution on the same phone and build type.
+
+```sh
+adb shell am instrument -w -e benchmarkModules true \
+    -e class uz.droidxscript.RuntimeModulesBenchmark \
+    uz.droidxscript.review.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s DroidXModules:I | grep 'samplesNs=' | tail -1
+```
+
+The benchmark supplies two distinct copies of 48 unchanged 64 KiB ASCII modules in memory. The first run loads one copy. Later calls supply equal strings from the other copy. Every iteration checks the result of requiring the first and last modules. The log contains 25 measured calls in nanoseconds after seven warmups. Repeat in fresh instrumentation processes and verify the log timestamp for each run. Disk reads, project creation and initial module loading are outside the timed sample.
 
 ## Project archive timing
 

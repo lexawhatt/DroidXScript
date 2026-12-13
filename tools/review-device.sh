@@ -17,13 +17,19 @@ check_package() {
 }
 
 case "${1:-test}" in
-    test)
+    test|test-runtime)
         check_package "$apk" "$app"
         check_package "$tests" "$app.test"
         adb install -r -t "$apk"
         adb install -r -t "$tests"
-        output=$(adb shell am instrument -w -e captureReview "${CAPTURE_REVIEW:-false}" -e class uz.droidxscript.EditorRegressionTest,uz.droidxscript.EditorKeyboardTest,uz.droidxscript.CompactLayoutTest,uz.droidxscript.ReviewTerminalTest,uz.droidxscript.WorkspaceSaveTest,uz.droidxscript.ProjectTransferTest,uz.droidxscript.ReplDraftTest \
-            "$app.test/androidx.test.runner.AndroidJUnitRunner")
+        classes=(RuntimeLifecycleTest ProjectAndReplIntegrationTest)
+        if [[ "${1:-test}" == test ]]; then
+            classes=(EditorRegressionTest EditorKeyboardTest CompactLayoutTest ReviewTerminalTest
+                WorkspaceSaveTest ProjectTransferTest ReplDraftTest "${classes[@]}")
+        fi
+        suite=$(printf 'uz.droidxscript.%s,' "${classes[@]}")
+        output=$(adb shell am instrument -w -e captureReview "${CAPTURE_REVIEW:-false}" \
+            -e class "${suite%,}" "$app.test/androidx.test.runner.AndroidJUnitRunner")
         printf '%s\n' "$output"
         grep -Eq '^OK \([1-9][0-9]* tests?\)' <<< "$output"
         ;;
@@ -36,7 +42,7 @@ case "${1:-test}" in
         exec adb logcat --pid="$pid" -T 1
         ;;
     *)
-        echo "Usage: $0 [test|open|logs]" >&2
+        echo "Usage: $0 [test|test-runtime|open|logs]" >&2
         exit 2
         ;;
 esac

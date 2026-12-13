@@ -12,6 +12,8 @@ All notable changes to **DroidXScript** are documented in this file.
 - Pause console following, build a separate review APK and optionally enable Rust search in ARM64 debug builds.
 
 ### Fixed
+- Keep sibling projects running after a failed initialization or reset. Release each session once and protect reopened projects from delayed timer cleanup.
+- Recover after cancelled or failed script preparation. Stop the run when the source snapshot cannot be read and skip repeated size checks for unchanged modules.
 - Keep imported archives open through extraction, roll back incomplete projects, include user `.tmp` files and reject duplicate archive names.
 - Read the project index once per ZIP export. Count metadata and files against the import limits before opening a destination, and keep repeated shares on separate URIs.
 - Preserve pending edits when deleting a different file. Stop export and shortcut reload if the current draft cannot be saved.

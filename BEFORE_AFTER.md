@@ -4,6 +4,34 @@ Baseline is upstream v0.6.0-beta (`0510434`). Each section describes observed be
 
 [Open the screenshot gallery](docs/review/evidence/README.md) for full-size keyboard, file browser, diagnostic and ADB comparisons.
 
+## Runtime lifecycle on 13 December 2026
+
+The [runtime branch](https://github.com/lexawhatt/DroidXScript/tree/94007cb) builds on upstream `4435903`. It has no Rust build requirement. The [regression suite](app/src/androidTest/java/uz/droidxscript/RuntimeLifecycleTest.kt) uses disposable sessions in the review package on a Xiaomi 2201116TG running Android 13. The failure cases inject cancellation and read errors at the Kotlin boundary. JavaScript runs in the device's AndroidX sandbox.
+
+| Scenario | Baseline `077fd72` | After |
+| --- | --- | --- |
+| Reset after failed initialization | The failed session had already detached. Passing a missing sandbox to the close function closed the shared instance. Reconnecting timed out after 10 seconds and two later sessions failed to bind. | Reset replaces only its own isolate. The sibling keeps its sandbox and reads its original global value. |
+| Reset followed by close | Cleanup ran four times for two session IDs. | The session owns cleanup, including when the bridge never attaches. The two IDs are released once each. |
+| Reopen the same project | A delayed release for the previous ID removed the new timer. | Session IDs use a process-wide counter. The new timer survives. |
+| Interrupt initialization or execution | Cancellation could leave the session initializing, or a failed policy lookup could leave it executing. A cancelled module read could still run the script. | Cancelled initialization releases resources. A cancelled read skips the script. Failed preparation returns a failure and permits a retry. |
+| Reset while a read is suspended | A late cancellation was swallowed during preparation. Sync state was shared across isolate generations. | Each isolate owns its sync state. Late cancellation leaves a busy replacement executing and a third run is rejected until it finishes. |
+| Fail to read edited sources | A run returned the previous module's value with a successful result. | The run reports a failure. Once readable, the next run loads the new value. |
+
+The cleanup and timer cases were also reproduced in a fresh process to separate them from the failed connection. The runtime branch passed 113 JVM tests and 13 device cases, including the existing project, REPL and Stop checks. The [combined Rust Core and runtime build](https://github.com/lexawhatt/DroidXScript/tree/review/rust-runtime) passed six Rust tests, 119 JVM tests and 26 device cases. The device checks covered the same 13 cases, six Android parity checks and seven editor, browser and save cases. The two branches remain independently reviewable. Devices without per-isolate termination still require a sandbox restart for Stop.
+
+The full Review build at `c56e9b7` includes the ADB terminal, project transfers and ARM64 Rust search. It passed 134 JVM tests, the 13-case `test-runtime` command and all 28 cases in the full device command. The two device runs overlap. The full build uses the existing Kotlin highlighter. Both debug APKs use the same review package, so they replace each other when installed.
+
+### Repeated module execution
+
+An unchanged snapshot can skip copying all source strings into UTF-8 byte arrays and rebuilding a bounded map. New or changed snapshots still go through the existing byte limits. The [benchmark](app/src/androidTest/java/uz/droidxscript/RuntimeModulesBenchmark.kt) times execution with 48 in-memory modules totaling 3 MiB. It loads the first and last module on every run and checks the result. Each of three fresh processes per build ran seven warmups and 25 measured calls.
+
+| Kotlin build | Median for each process (ms) | Median of 75 calls (ms) |
+| --- | --- | --- |
+| [Before `7a87577`](https://github.com/lexawhatt/DroidXScript/tree/7a87577) | 95.16, 95.21, 94.05 | 94.88 |
+| [After `94007cb`](https://github.com/lexawhatt/DroidXScript/tree/94007cb) | 91.84, 91.14, 90.75 | 91.22 |
+
+The median fell by 3.67 ms (3.9%) for this fixture. Both builds used the same phone, debug configuration and Kotlin runtime. The timings exclude disk reads and initial module loading. Other workloads and devices may differ. See [raw samples in nanoseconds](docs/review/evidence/runtime-modules.csv) and [reproduction steps](docs/DEVELOPER_CHECKS.md#runtime-lifecycle-and-module-timing).
+
 ## Project transfers after PR 1
 
 [PR 1](https://github.com/OOPCode/DroidXScript/pull/1) landed in `2fb114c`. The [project transfer branch](https://github.com/lexawhatt/DroidXScript/tree/f3021c4) starts there. The following changes are separate from that merged UI work.
