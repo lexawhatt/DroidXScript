@@ -22,7 +22,7 @@ case "${1:-test}" in
         check_package "$tests" "$app.test"
         adb install -r -t "$apk"
         adb install -r -t "$tests"
-        classes=(RuntimeLifecycleTest ProjectAndReplIntegrationTest)
+        classes=(RuntimeLifecycleTest ProjectAndReplIntegrationTest BackgroundRecoveryTest)
         if [[ "${1:-test}" == test ]]; then
             classes=(EditorRegressionTest EditorKeyboardTest CompactLayoutTest ReviewTerminalTest
                 WorkspaceSaveTest ProjectTransferTest ReplDraftTest "${classes[@]}")

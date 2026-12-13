@@ -16,7 +16,7 @@ tools/review-device.sh open
 tools/review-device.sh logs
 ```
 
-The test command verifies both APK package names before installing them, then runs 28 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest`, `ProjectTransferTest`, `ReplDraftTest`, `RuntimeLifecycleTest` and `ProjectAndReplIntegrationTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
+The test command verifies both APK package names before installing them, then runs 33 cases across `EditorRegressionTest`, `EditorKeyboardTest`, `CompactLayoutTest`, `ReviewTerminalTest`, `WorkspaceSaveTest`, `ProjectTransferTest`, `ReplDraftTest`, `RuntimeLifecycleTest`, `ProjectAndReplIntegrationTest` and `BackgroundRecoveryTest`. The save tests use temporary projects to check deletion, export and shortcut handling. The [terminal test](ADB_TERMINAL.md#verification) uses a temporary project in the review app. Set `ANDROID_SERIAL` if multiple devices are connected. The logs command streams Logcat for the current review process. Restart it after the process restarts. Log output can contain project data. Keep it local unless reviewed.
 
 Enable a software keyboard for the compact layout tests. To reproduce the five panel images in the change log, use a portrait test device with at least 1,008 pixels of usable width. The captures contain only the test fixture and are stored in the review app cache.
 
@@ -31,7 +31,7 @@ done
 
 ## Runtime lifecycle and module timing
 
-Run the 13 project, REPL and lifecycle cases without opening the keyboard or exercising the editor.
+Run the 18 project, REPL, background and lifecycle cases without opening the keyboard or exercising the editor.
 
 ```sh
 tools/review-device.sh test-runtime
@@ -49,6 +49,19 @@ adb logcat -d -s DroidXModules:I | grep 'samplesNs=' | tail -1
 ```
 
 The benchmark supplies two distinct copies of 48 unchanged 64 KiB ASCII modules in memory. The first run loads one copy. Later calls supply equal strings from the other copy. Every iteration checks the result of requiring the first and last modules. The log contains 25 measured calls in nanoseconds after seven warmups. Repeat in fresh instrumentation processes and verify the log timestamp for each run. Disk reads, project creation and initial module loading are outside the timed sample.
+
+## Bridge traffic
+
+Run the optional benchmark after installing both review packages. Use a device with AndroidX MessagePort support. A fixture answers the JavaScript requests with a fixed payload. The benchmark does not query the phone's device information.
+
+```sh
+adb shell am instrument -w -e benchmarkBridge true \
+    -e class uz.droidxscript.BridgeTrafficBenchmark \
+    uz.droidxscript.review.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s DroidXTraffic:I | grep 'samplesNs=' | tail -2
+```
+
+Verify the instrumentation result and timestamps before collecting samples. Each process reports separate timing and allocation arrays for parsing 32 messages and for one script with eight sequential bridge calls. Each message carries 64 KiB of ASCII text. Repeat the command in three fresh processes for each revision. Keep the device, build type and payload fixed. The ART counter covers allocations in the whole Android application process during each batch.
 
 ## Project archive timing
 

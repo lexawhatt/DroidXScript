@@ -12,6 +12,9 @@ All notable changes to **DroidXScript** are documented in this file.
 - Pause console following, build a separate review APK and optionally enable Rust search in ARM64 debug builds.
 
 ### Fixed
+- Release pending background recovery after cancellation or disabling restarts. Register a cancellable task before showing a run and release its live policy with the session.
+- Bound live console history by text length and line count. Keep the newest result intact and avoid retaining deleted project IDs in log locks.
+- Skip UTF-8 copies for bridge messages whose size can be decided from the string length alone.
 - Keep sibling projects running after a failed initialization or reset. Release each session once and protect reopened projects from delayed timer cleanup.
 - Recover after cancelled or failed script preparation. Stop the run when the source snapshot cannot be read and skip repeated size checks for unchanged modules.
 - Keep imported archives open through extraction, roll back incomplete projects, include user `.tmp` files and reject duplicate archive names.
