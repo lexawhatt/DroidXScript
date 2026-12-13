@@ -5,11 +5,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.util.concurrent.Executors
 
 class ExecutionLogStoreTest {
 
     @get:Rule
     val tempFolder = TemporaryFolder()
+
+    @Test
+    fun concurrentWritersKeepProjectsWithTheSameHashSeparate() {
+        val store = ExecutionLogStore(tempFolder.newFolder("shared-lock"), maxRunsPerProject = 20)
+        val ids = listOf("Aa", "BB")
+        assertEquals(ids.first().hashCode(), ids.last().hashCode())
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = (1..20).map { i ->
+                pool.submit {
+                    val id = ids[i % 2]
+                    store.startRun(id, id, "main.js", "run-$i", ExecutionTrigger.BACKGROUND_SERVICE)
+                    store.finishRun(id, "run-$i", BackgroundRunState.COMPLETED, "done")
+                }
+            }
+            tasks.forEach { it.get() }
+            for (id in ids) {
+                val runs = store.listRuns(id)
+                assertEquals(10, runs.size)
+                assertTrue(runs.all { it.projectId == id && it.state == BackgroundRunState.COMPLETED })
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
 
     @Test
     fun lifecycleRetentionAndByteCap_workCorrectly() {
