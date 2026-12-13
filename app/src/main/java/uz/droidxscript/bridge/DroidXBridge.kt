@@ -103,7 +103,7 @@ class DroidXBridge(
                         if (closed.get()) return@launch
                         val rawResponse = dispatcher.dispatch(msg, bridgeContext)
                         if (!closed.get()) {
-                            val responseJson = if (rawResponse.toByteArray(Charsets.UTF_8).size > BridgeProtocol.MAX_MESSAGE_BYTES) {
+                            val responseJson = if (BridgeProtocol.exceedsMessageLimit(rawResponse)) {
                                 BridgeProtocol.buildErrorResponse(
                                     id = msg.id,
                                     code = BridgeErrorCode.RESOURCE_LIMIT_EXCEEDED,
@@ -123,7 +123,7 @@ class DroidXBridge(
     fun postEvent(event: String, payload: JSONObject) {
         if (closed.get()) return
         val eventJson = BridgeProtocol.buildEvent(event, payload)
-        if (eventJson.toByteArray(Charsets.UTF_8).size > BridgeProtocol.MAX_MESSAGE_BYTES) {
+        if (BridgeProtocol.exceedsMessageLimit(eventJson)) {
             onBridgeWarning("Dropped oversized bridge event '$event'")
             return
         }

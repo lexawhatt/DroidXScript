@@ -6,17 +6,22 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -55,6 +60,7 @@ import uz.droidxscript.storage.WorkspaceFileStore
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Coordinates resilient multi-isolate background project execution on top of the shared
@@ -90,7 +96,6 @@ class BackgroundExecutionManager(
     private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val stateMutex = Mutex()
     private val runSeq = AtomicLong(0L)
-    private val policyCache = ConcurrentHashMap<String, ProjectPolicy>()
     private val crashRestartCounts = ConcurrentHashMap<String, Int>()
     private val pendingRecoveryJobs = ConcurrentHashMap<String, Job>()
 
@@ -102,12 +107,13 @@ class BackgroundExecutionManager(
         val trigger: ExecutionTrigger,
         val startedAtMs: Long,
         val session: IsolateSession,
+        val policy: AtomicReference<ProjectPolicy>,
         val stopSignal: CompletableDeferred<String>,
         var state: BackgroundRunState,
         var keepAlive: Boolean,
         var wakeLockActive: Boolean,
         var lastMessage: String,
-        var userStopped: Boolean = false,
+        @Volatile var userStopped: Boolean = false,
         var stopReason: String? = null,
         var job: Job? = null,
         var wakeLock: PowerManager.WakeLock? = null,
@@ -174,21 +180,19 @@ class BackgroundExecutionManager(
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun startProject(
         projectId: String,
         trigger: ExecutionTrigger = ExecutionTrigger.BACKGROUND_SERVICE,
         ensureForegroundService: Boolean = true,
     ): ActiveBackgroundProject {
-        pendingRecoveryJobs.remove(projectId)?.cancel()
-        if (trigger != ExecutionTrigger.WATCHDOG_RESTART) {
-            crashRestartCounts.remove(projectId)
-        }
         val meta = projectRepository.getProject(projectId)
-        val initialPolicy = projectRepository.loadPolicy(projectId)
-        policyCache[projectId] = initialPolicy
+        val policy = AtomicReference(projectRepository.loadPolicy(projectId))
         val entryCode = projectRepository.readFileText(projectId, ProjectFileArea.SRC, meta.entryPoint)
 
         val (handle, alreadyRunning) = stateMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            managerScope.coroutineContext.ensureActive()
             val existing = synchronized(activeRuns) { activeRuns[projectId] }
             if (existing != null) {
                 return@withLock existing to true
@@ -201,6 +205,9 @@ class BackgroundExecutionManager(
                 )
             }
 
+            if (trigger != ExecutionTrigger.WATCHDOG_RESTART) {
+                crashRestartCounts.remove(projectId)
+            }
             val runId = "bg-${System.currentTimeMillis()}-${runSeq.incrementAndGet()}"
             val stopSignal = CompletableDeferred<String>()
             val session = IsolateSession(
@@ -212,9 +219,7 @@ class BackgroundExecutionManager(
                 reflectionRuntime = reflectionRuntime,
                 timerManager = timerManager,
                 uiCoordinator = uiCoordinator,
-                policyProvider = {
-                    policyCache[projectId] ?: initialPolicy
-                },
+                policyProvider = policy::get,
                 moduleSnapshotProvider = {
                     projectRepository.loadAllSourceFiles(projectId)
                 },
@@ -244,6 +249,7 @@ class BackgroundExecutionManager(
                 trigger = trigger,
                 startedAtMs = System.currentTimeMillis(),
                 session = session,
+                policy = policy,
                 stopSignal = stopSignal,
                 state = BackgroundRunState.STARTING,
                 keepAlive = meta.keepAlive,
@@ -267,7 +273,15 @@ class BackgroundExecutionManager(
             synchronized(activeRuns) {
                 activeRuns[projectId] = created
             }
+            // Hand off the pending retry to the active run in the same state transition.
+            val pending = pendingRecoveryJobs.remove(projectId)
+            if (pending !== currentCoroutineContext().job) pending?.cancel()
             activeBackgroundRegistry.addActiveProject(projectId)
+            // Stop must see a job, even before the dispatcher gets its first turn.
+            // ATOMIC guarantees entry into the lifecycle's try/finally on early cancellation.
+            created.job = managerScope.launch(start = CoroutineStart.ATOMIC) {
+                runBackgroundProjectLifecycle(created, entryCode, meta.wakeLock, ensureForegroundService)
+            }
             publishStateLocked()
             created to false
         }
@@ -281,17 +295,6 @@ class BackgroundExecutionManager(
                 .onFailure { err -> Log.w(TAG, "ForegroundService sync warning for '$projectId'", err) }
         }
 
-        val job = managerScope.launch {
-            runBackgroundProjectLifecycle(
-                handle = handle,
-                entryCode = entryCode,
-                requestWakeLock = meta.wakeLock,
-                ensureForegroundService = ensureForegroundService,
-            )
-        }
-        stateMutex.withLock {
-            handle.job = job
-        }
         return handle.toPublicModel()
     }
 
@@ -308,6 +311,7 @@ class BackgroundExecutionManager(
         var wakeLockRenewJob: Job? = null
 
         try {
+            currentCoroutineContext().ensureActive()
             if (requestWakeLock) {
                 wakeLock = acquirePartialWakeLock(handle.projectId)
                 if (wakeLock != null) {
@@ -467,7 +471,7 @@ class BackgroundExecutionManager(
             executionLogStore.appendLine(handle.projectId, handle.runId, "ERROR", finalSummary)
         } finally {
             withContext(NonCancellable) {
-                wakeLockRenewJob?.cancel()
+                wakeLockRenewJob?.cancelAndJoin()
                 runCatching {
                     val wl = wakeLock ?: handle.wakeLock
                     if (wl != null && wl.isHeld) {
@@ -506,21 +510,22 @@ class BackgroundExecutionManager(
                     crashRestartCounts.remove(handle.projectId)
                 }
 
-                if (watchdogBackoffMs != null) {
-                    scheduleWatchdogRestart(handle.projectId, watchdogBackoffMs)
-                }
-
                 stateMutex.withLock {
-                    synchronized(activeRuns) {
-                        if (activeRuns[handle.projectId] === handle) {
-                            activeRuns.remove(handle.projectId)
-                        }
+                    val removed = synchronized(activeRuns) {
+                        activeRuns.remove(handle.projectId, handle)
                     }
-                    publishStateLocked()
-                }
-
-                if (!keepRegistryEntryOnFinish) {
-                    activeBackgroundRegistry.removeActiveProject(handle.projectId)
+                    if (removed) {
+                        if (handle.userStopped) {
+                            crashRestartCounts.remove(handle.projectId)
+                            watchdogBackoffMs = null
+                            keepRegistryEntryOnFinish = false
+                        }
+                        watchdogBackoffMs?.let { scheduleWatchdogRestart(handle.projectId, it) }
+                        if (!keepRegistryEntryOnFinish) {
+                            activeBackgroundRegistry.removeActiveProject(handle.projectId)
+                        }
+                        publishStateLocked()
+                    }
                 }
                 executionLogStore.finishRun(
                     projectId = handle.projectId,
@@ -540,9 +545,10 @@ class BackgroundExecutionManager(
         reason: String = "user_stop",
         removeFromRegistry: Boolean = true,
     ) {
-        pendingRecoveryJobs.remove(projectId)?.cancel()
-        crashRestartCounts.remove(projectId)
         val handle = stateMutex.withLock {
+            pendingRecoveryJobs.remove(projectId)?.cancel()
+            crashRestartCounts.remove(projectId)
+            if (removeFromRegistry) activeBackgroundRegistry.removeActiveProject(projectId)
             val h = synchronized(activeRuns) {
                 activeRuns[projectId]?.also {
                     it.userStopped = true
@@ -553,9 +559,6 @@ class BackgroundExecutionManager(
             }
             publishStateLocked()
             h
-        }
-        if (removeFromRegistry) {
-            activeBackgroundRegistry.removeActiveProject(projectId)
         }
         if (handle == null) {
             return
@@ -581,13 +584,11 @@ class BackgroundExecutionManager(
     }
 
     suspend fun stopAll(reason: String = "stop_all") {
-        activeBackgroundRegistry.clear()
-        for (job in pendingRecoveryJobs.values.toList()) {
-            job.cancel()
-        }
-        pendingRecoveryJobs.clear()
-        crashRestartCounts.clear()
         val ids = stateMutex.withLock {
+            activeBackgroundRegistry.clear()
+            pendingRecoveryJobs.values.forEach { it.cancel() }
+            pendingRecoveryJobs.clear()
+            crashRestartCounts.clear()
             publishStateLocked()
             synchronized(activeRuns) { activeRuns.keys.toList() }
         }
@@ -638,9 +639,9 @@ class BackgroundExecutionManager(
     }
 
     fun applyProjectPolicy(projectId: String, policy: ProjectPolicy) {
-        policyCache[projectId] = policy
-        val handle = synchronized(activeRuns) { activeRuns[projectId] }
-        handle?.session?.applyLivePolicy(policy)
+        val handle = synchronized(activeRuns) { activeRuns[projectId] } ?: return
+        handle.policy.set(policy)
+        handle.session.applyLivePolicy(policy)
     }
 
     fun isProjectRunning(projectId: String): Boolean {
@@ -705,33 +706,35 @@ class BackgroundExecutionManager(
         }
     }
 
+    // Called under stateMutex. Keep the retry cancellable while metadata and source
+    // files load. A successful start removes its own ticket before publishing the run.
     private fun scheduleWatchdogRestart(projectId: String, delayMs: Long) {
-        pendingRecoveryJobs.remove(projectId)?.cancel()
-        val job = managerScope.launch {
+        val job = managerScope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext.job
             try {
                 delay(delayMs)
-                pendingRecoveryJobs.remove(projectId)
-                val meta = runCatching { projectRepository.getProject(projectId) }.getOrNull()
-                if (meta == null || !meta.keepAlive || !meta.restartOnCrash) {
-                    stateMutex.withLock { publishStateLocked() }
-                    runCatching { DroidXForegroundService.sync(appContext) }
-                    return@launch
-                }
-                startProject(
-                    projectId = projectId,
-                    trigger = ExecutionTrigger.WATCHDOG_RESTART,
-                    ensureForegroundService = true,
-                )
+                val meta = projectRepository.getProject(projectId)
+                if (!meta.keepAlive || !meta.restartOnCrash) return@launch
+                startProject(projectId, trigger = ExecutionTrigger.WATCHDOG_RESTART)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
                 Log.w(TAG, "Watchdog restart failed for '$projectId'", t)
-                activeBackgroundRegistry.removeActiveProject(projectId)
-                stateMutex.withLock { publishStateLocked() }
-                runCatching { DroidXForegroundService.sync(appContext) }
+            } finally {
+                withContext(NonCancellable) {
+                    stateMutex.withLock {
+                        // A manual start, Stop or newer retry may already own this project.
+                        if (pendingRecoveryJobs.remove(projectId, owner)) {
+                            crashRestartCounts.remove(projectId)
+                            activeBackgroundRegistry.removeActiveProject(projectId)
+                            publishStateLocked()
+                        }
+                    }
+                }
             }
         }
-        pendingRecoveryJobs[projectId] = job
+        pendingRecoveryJobs.put(projectId, job)?.cancel()
+        job.start()
     }
 
     private fun notifyCrash(projectId: String, projectName: String, summary: String) {

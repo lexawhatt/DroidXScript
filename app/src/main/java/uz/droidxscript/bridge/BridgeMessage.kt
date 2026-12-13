@@ -65,8 +65,16 @@ object BridgeProtocol {
 
     private val VALID_CONSOLE_LEVELS = setOf("log", "info", "warn", "error", "clear")
 
+    internal fun exceedsMessageLimit(text: String): Boolean {
+        // UTF-8 uses 1..3 bytes per UTF-16 code unit. A supplementary character
+        // uses four bytes for a pair. Keep the platform encoder for ambiguous sizes.
+        if (text.length <= MAX_MESSAGE_BYTES / 3) return false
+        if (text.length > MAX_MESSAGE_BYTES) return true
+        return text.toByteArray(Charsets.UTF_8).size > MAX_MESSAGE_BYTES
+    }
+
     fun parseInbound(raw: String): ParseResult {
-        if (raw.toByteArray(Charsets.UTF_8).size > MAX_MESSAGE_BYTES) {
+        if (exceedsMessageLimit(raw)) {
             return ParseResult.Invalid(
                 requestId = null,
                 code = BridgeErrorCode.INVALID_MESSAGE,

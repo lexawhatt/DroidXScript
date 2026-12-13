@@ -17,7 +17,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -66,7 +65,6 @@ class IsolateSession(
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lifecycleMutex = Mutex()
     private val isolateGeneration = AtomicLong(0L)
-    private val consoleEntryId = AtomicLong(0L)
     private val startedAtMs = AtomicLong(0L)
     private val executionCount = AtomicLong(0L)
     private val restartCount = AtomicLong(0L)
@@ -97,8 +95,8 @@ class IsolateSession(
     private val _snapshot = MutableStateFlow(RuntimeSnapshot(activeScriptId = ownerId))
     val snapshot: StateFlow<RuntimeSnapshot> = _snapshot.asStateFlow()
 
-    private val _consoleEntries = MutableStateFlow<List<ConsoleEntry>>(emptyList())
-    val consoleEntries: StateFlow<List<ConsoleEntry>> = _consoleEntries.asStateFlow()
+    private val console = ConsoleHistory()
+    val consoleEntries: StateFlow<List<ConsoleEntry>> = console.entries
 
     suspend fun initialize(): RuntimeSnapshot {
         return sessionScope.async {
@@ -314,25 +312,13 @@ class IsolateSession(
     }
 
     fun clearConsole() {
-        _consoleEntries.value = emptyList()
+        console.clear()
         onConsoleCleared?.invoke()
     }
 
     fun appendConsole(level: ConsoleLevel, message: String) {
         onConsoleLine?.invoke(level, message)
-        val entry = ConsoleEntry(
-            id = consoleEntryId.incrementAndGet(),
-            level = level,
-            message = message,
-        )
-        _consoleEntries.update { existing ->
-            val next = existing + entry
-            if (next.size > MAX_CONSOLE_ENTRIES) {
-                next.drop(next.size - MAX_CONSOLE_ENTRIES)
-            } else {
-                next
-            }
-        }
+        console.append(level, message)
     }
 
     fun close() {
@@ -701,7 +687,6 @@ class IsolateSession(
         private const val MIN_HEAP_BYTES = 16L * 1024 * 1024
         private const val DEFAULT_MAX_HEAP_BYTES = 64L * 1024 * 1024
         private const val DEFAULT_MAX_EVALUATION_RETURN_BYTES = 4 * 1024 * 1024
-        private const val MAX_CONSOLE_ENTRIES = 500
         private const val MAX_PRELOAD_MODULES_TOTAL_BYTES = 4_000_000
     }
 }
