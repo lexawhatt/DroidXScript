@@ -2,6 +2,15 @@
 
 This review build combines [the runtime fixes](https://github.com/lexawhatt/DroidXScript/tree/94007cb) and [the optional Rust core](https://github.com/lexawhatt/DroidXScript/tree/de08844). The history below describes the original Rust experiment. Use the individual branches when reviewing changes for upstream.
 
+## Background and bridge checks on 13 December 2026
+
+Build `bf18bd3` adds [the background and bridge changes](https://github.com/lexawhatt/DroidXScript/tree/fb9de5c). A disabled watchdog retry used to leave a persisted project ID. It now releases its entry unless a new run owns the project. Immediate Stop reaches cleanup even when a task has just been published. Live console history keeps up to 500 lines and 1,048,576 UTF-16 units, always preserving the newest result in full. The bridge skips unnecessary UTF-8 copies when the string length establishes whether the message fits.
+
+- Both the Kotlin and Rust configurations passed 125 JVM tests. Rust formatting, six Rust tests and Clippy also passed.
+- The Xiaomi 2201116TG running Android 13 passed six native parity checks and 18 runtime, project and background checks. In the subsequent UI run the phone locked, and six of seven cases failed without a visible app window.
+- The seven editor, keyboard, browser and save cases all passed on a separate Android 15 x86-64 Pixel 5 emulator using the Kotlin implementation. These checks cover a different device and ABI.
+- [Measurements and raw data](https://github.com/lexawhatt/DroidXScript/blob/5b0f600/BEFORE_AFTER.md#android-bridge-measurements) cover the Kotlin bridge change in isolation.
+
 ## Runtime checks on 13 December 2026
 
 | Before | Combined build |
