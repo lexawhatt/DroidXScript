@@ -4,7 +4,6 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import uz.droidxscript.bridge.BridgeDispatcher
@@ -28,7 +27,6 @@ import uz.droidxscript.scripts.ScriptRepository
 import uz.droidxscript.storage.ScriptStorageStore
 import uz.droidxscript.storage.WorkspaceFileStore
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Legacy single-isolate runtime coordinator retained for `RuntimeIntegrationTest` compatibility.
@@ -69,7 +67,6 @@ class RuntimeManager(
         )
     )
     private val switchMutex = Mutex()
-    private val consoleEntryId = AtomicLong(0L)
     private val isShutDown = AtomicBoolean(false)
 
     @Volatile
@@ -81,8 +78,8 @@ class RuntimeManager(
     private val _snapshot = MutableStateFlow(RuntimeSnapshot(activeScriptId = currentScriptId))
     val snapshot: StateFlow<RuntimeSnapshot> = _snapshot.asStateFlow()
 
-    private val _consoleEntries = MutableStateFlow<List<ConsoleEntry>>(emptyList())
-    val consoleEntries: StateFlow<List<ConsoleEntry>> = _consoleEntries.asStateFlow()
+    private val console = ConsoleHistory()
+    val consoleEntries: StateFlow<List<ConsoleEntry>> = console.entries
 
     @Volatile
     private var currentSession: IsolateSession = createSessionFor(currentScriptId, currentScriptLabel)
@@ -171,7 +168,7 @@ class RuntimeManager(
     }
 
     fun clearConsole() {
-        _consoleEntries.value = emptyList()
+        console.clear()
     }
 
     /**
@@ -225,22 +222,6 @@ class RuntimeManager(
     }
 
     private fun appendConsole(level: ConsoleLevel, message: String) {
-        val entry = ConsoleEntry(
-            id = consoleEntryId.incrementAndGet(),
-            level = level,
-            message = message,
-        )
-        _consoleEntries.update { existing ->
-            val next = existing + entry
-            if (next.size > MAX_CONSOLE_ENTRIES) {
-                next.drop(next.size - MAX_CONSOLE_ENTRIES)
-            } else {
-                next
-            }
-        }
-    }
-
-    companion object {
-        private const val MAX_CONSOLE_ENTRIES = 500
+        console.append(level, message)
     }
 }
