@@ -155,6 +155,7 @@ To run Android instrumentation tests on a connected device:
 
 ## Documentation
 
+- [ADB terminal](docs/ADB_TERMINAL.md) — Build the debug APK, then run the Rust TUI on your computer.
 - [Scripting Guide](docs/SCRIPTING_GUIDE.md) — Practical patterns for multi-file projects, HTTP servers, background services, and Android reflection.
 - [JavaScript API Reference](docs/JS_API_REFERENCE.md) — Complete reference for globals, CommonJS modules, all 18 `droidx.*` namespaces, and error codes.
 - [Architecture & Security](docs/ARCHITECTURE_AND_SECURITY.md) — Runtime architecture, `MessagePort` protocol, reflection subsystem, and resource quotas.
