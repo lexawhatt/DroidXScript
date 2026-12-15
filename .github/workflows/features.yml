@@ -1,0 +1,99 @@
+name: DroidXScript feature builds
+on:
+  push:
+    branches: [build/feature-artifacts]
+
+permissions:
+  contents: read
+
+jobs:
+  assemble:
+    name: Build ${{ matrix.feature }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - feature: terminal
+            revision: "4ef01e026808dcdcd7ab8ec5436c50fdcc7be94e"
+          - feature: editor-tools
+            revision: "1cf85e717406b2d64ba23c597cddd1b204f2f378"
+          - feature: project-transfers
+            revision: "f1a9498348cd5176c90bc941d2d6f259bfc2aa3a"
+          - feature: runtime
+            revision: "4d6903ba0252d7bbc5532ebb41d762b6151d9796"
+          - feature: background
+            revision: "cea87578fd8936e978bdcd128cf1b0f742890b93"
+          - feature: http-limits
+            revision: "589db3e0ba533fcaa732dd26e8511fd1f65d9b40"
+          - feature: rust-search
+            revision: "084d8e990f4d79a9568a111d20a0cf724a1490a2"
+          - feature: checks
+            revision: "026dcc56ea3183d226cca43fd2156651a35dfeb8"
+          - feature: combined
+            revision: "89a81f38b52094e36332a7b652fb3de1eb564ec8"
+    env:
+      FEATURE: ${{ matrix.feature }}
+      REVISION: ${{ matrix.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check source revision and install Android packages
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          mkdir -p dist
+          echo "$REVISION" > dist/REVISION
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0"
+      - name: Check native code and prepare the terminal
+        run: |
+          for manifest in native/editor-search/Cargo.toml tools/droidx/Cargo.toml; do
+            if [[ -f "$manifest" ]]; then
+              cargo fmt --manifest-path "$manifest" --check
+              cargo test --locked --manifest-path "$manifest"
+              cargo clippy --locked --manifest-path "$manifest" --all-targets -- -D warnings
+            fi
+          done
+          if [[ -f tools/droidx/Cargo.toml ]]; then
+            cargo build --locked --release --manifest-path tools/droidx/Cargo.toml
+            python3 tools/droidx/tests/terminal.py tools/droidx/target/release/droidx
+            tar -czf dist/droidx-linux-x86_64.tar.gz -C tools/droidx/target/release droidx
+            cp docs/ADB_TERMINAL.md dist/
+          fi
+      - name: Run JVM tests and assemble APKs
+        run: |
+          options=()
+          if [[ "$FEATURE" == rust-search ]]; then
+            rustup target add aarch64-linux-android
+            export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(find "$ANDROID_HOME/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)}"
+            options+=(-PdroidxRustSearch=true)
+          fi
+          if [[ "$FEATURE" == combined ]]; then
+            options+=(:app:assembleRelease)
+          fi
+          ./gradlew --no-daemon --max-workers=2 "${options[@]}" :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/DroidXScript-$FEATURE-debug.apk"
+          if [[ "$FEATURE" == combined ]]; then
+            cp app/build/outputs/apk/release/app-release.apk dist/DroidXScript-release.apk
+          fi
+          if [[ "$FEATURE" == rust-search ]]; then
+            unzip -Z1 "dist/DroidXScript-$FEATURE-debug.apk" | grep '^lib/arm64-v8a/libdroidx_search.so$'
+          fi
+          cd dist
+          for file in *.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$file"
+            "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$file" | grep "^package: name='uz.droidxscript' "
+          done
+          sha256sum * > SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: DroidXScript-${{ matrix.feature }}
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
