@@ -49,6 +49,9 @@ class WorkspaceFileStore(
     private val workspaceDir = File(baseDir, dirName)
     private val mutex = Mutex()
 
+    /** Keep the directory stable while the repository captures an archive. Never re-enter the store here. */
+    internal suspend fun <T> withStableFiles(read: () -> T): T = mutex.withLock { read() }
+
     suspend fun readText(path: String): String = readBytes(path).toString(Charsets.UTF_8)
 
     suspend fun readBase64(path: String): String = Base64.getEncoder().encodeToString(readBytes(path))

@@ -4,10 +4,14 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import uz.droidxscript.projects.ProjectFileArea
+import uz.droidxscript.projects.ProjectRepository
 import uz.droidxscript.ui.MainViewModel
+import uz.droidxscript.ui.ProjectTab
+import java.io.ByteArrayOutputStream
 
 class WorkspaceSaveTest {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
@@ -54,5 +58,54 @@ class WorkspaceSaveTest {
         rule.waitUntil(10000) { !state.value.isDirty }
         val repo = (rule.activity.application as MainApplication).projectRepository
         assertEquals(edit, runBlocking { repo.readFileText(id, area, main) })
+    }
+
+    @Test fun failedSaveBlocksExportWithoutDiscardingTheBuffer() = withProject { model, _ ->
+        rule.runOnIdle { model.selectProjectTab(ProjectTab.FILES) }
+        val edit = "x".repeat(ProjectRepository.MAX_PROJECT_FILE_BYTES + 1)
+        rule.runOnIdle { model.onCodeChanged(edit) }
+        val sink = ByteArrayOutputStream()
+        var opened = false
+        val failed = runCatching {
+            runBlocking {
+                model.exportProjectArchive {
+                    opened = true
+                    sink
+                }
+            }
+        }.isFailure
+        assertTrue("Destination must stay closed on save failure", !opened)
+        assertTrue("The export should fail when the open file cannot be saved", failed)
+        assertEquals(0, sink.size())
+        assertTrue(model.workspaceState.value.isDirty)
+        assertEquals(edit, model.editorText.value)
+    }
+
+    @Test fun stalePickerResultCannotExportTheCurrentProject() = withProject { model, id ->
+        var opened = false
+        val failed = runCatching {
+            runBlocking {
+                model.exportProjectArchive("previous-$id") {
+                    opened = true
+                    ByteArrayOutputStream()
+                }
+            }
+        }.exceptionOrNull()
+        assertTrue(failed is IllegalStateException)
+        assertTrue("The destination was opened for the wrong project", !opened)
+        assertEquals(id, model.workspaceState.value.activeProjectId)
+    }
+
+    @Test fun failedSaveBlocksShortcutReload() = withProject { model, id ->
+        rule.runOnIdle { model.selectProjectTab(ProjectTab.FILES) }
+        val draft = "y".repeat(ProjectRepository.MAX_PROJECT_FILE_BYTES + 1)
+        rule.runOnIdle {
+            model.onCodeChanged(draft)
+            model.handleShortcutProjectLaunch(id, runInBackground = false)
+        }
+        // A second operation on the same workspace mutex waits for shortcut handling.
+        runCatching { runBlocking { model.exportProjectArchiveToStream(ByteArrayOutputStream()) } }
+        assertTrue("The shortcut replaced the unsaved draft", model.editorText.value == draft)
+        assertTrue(model.workspaceState.value.isDirty)
     }
 }
