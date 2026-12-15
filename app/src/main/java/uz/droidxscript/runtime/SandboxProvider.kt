@@ -32,9 +32,8 @@ class SandboxProvider(
             capabilities = caps
             throw IllegalStateException(caps.compatibilityWarnings().first())
         }
-        val existing = synchronized(closeLock) { sandbox }
-        if (existing != null) {
-            return@withLock existing to capabilities
+        synchronized(closeLock) {
+            sandbox?.let { return@withLock it to capabilities }
         }
         val connected = withTimeout(SANDBOX_CONNECT_TIMEOUT_MS) {
             JavaScriptSandbox.createConnectedInstanceAsync(appContext).await()
@@ -51,23 +50,25 @@ class SandboxProvider(
 
     fun currentCapabilities(): RuntimeCapabilities = capabilities
 
-    fun closeSandboxIfMatches(expected: JavaScriptSandbox?) {
+    fun closeSandboxIfMatches(expected: JavaScriptSandbox) {
         synchronized(closeLock) {
-            val cur = sandbox ?: return
-            if (expected == null || cur === expected) {
-                try {
-                    cur.close()
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Failed closing JavaScriptSandbox", t)
-                } finally {
-                    sandbox = null
-                }
-            }
+            if (sandbox === expected) closeLocked()
         }
     }
 
     fun shutdown() {
-        closeSandboxIfMatches(expected = null)
+        synchronized(closeLock) { closeLocked() }
+    }
+
+    private fun closeLocked() {
+        val current = sandbox ?: return
+        try {
+            current.close()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed closing JavaScriptSandbox", t)
+        } finally {
+            sandbox = null
+        }
     }
 
     companion object {

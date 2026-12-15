@@ -2,7 +2,10 @@ package uz.droidxscript
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -59,6 +62,23 @@ class ProjectAndReplIntegrationTest {
         projectRuntimeManager.replSession.clearConsole()
         projectRuntimeManager.replSession.reset()
         Unit
+    }
+
+    @Test
+    fun stoppedEvaluationDoesNotPolluteReplacementConsole() = runBlocking {
+        val project = projectRepository.createProject("StopFixture").also { createdProjectIds += it.id }
+        val session = projectRuntimeManager.ensureProjectLoaded(project.id, project.name)
+        val caps = session.initialize().capabilities
+        org.junit.Assume.assumeTrue(caps.canStopIsolate && caps.bridgeAvailable)
+        val pending = async { session.execute("console.log('pending fixture'); await droidx.time.sleep(20000);") }
+        withTimeout(5000) {
+            while (session.consoleEntries.value.none { it.message.contains("pending fixture") }) delay(25)
+        }
+        session.stopExecution()
+        withTimeout(5000) { pending.await() }
+        assertFalse(session.consoleEntries.value.any { it.message.contains("IsolateTerminated") })
+        session.execute("throw new Error('current fixture failure');")
+        assertTrue(session.consoleEntries.value.any { it.message.contains("current fixture failure") })
     }
 
     @Test
