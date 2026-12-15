@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -21,7 +22,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import uz.droidxscript.runtime.ConsoleEntry
+import uz.droidxscript.runtime.ConsoleLevel
 import uz.droidxscript.ui.CodeEditorView
+import uz.droidxscript.ui.ConsoleOutputPane
 
 class EditorRegressionTest {
     @get:Rule val rule = createComposeRule()
@@ -70,5 +74,19 @@ class EditorRegressionTest {
         rule.runOnIdle { assertEquals("b".repeat(750), code.value) }
         rule.onNodeWithTag("editor_undo_button").performScrollTo().performClick()
         rule.runOnIdle { assertEquals("a".repeat(750), code.value) }
+    }
+
+    @Test fun hidingSearchRestoresConsoleAndFollowCanBePaused() {
+        val entries = listOf(
+            ConsoleEntry(1, ConsoleLevel.LOG, "one"),
+            ConsoleEntry(2, ConsoleLevel.LOG, "two"),
+        )
+        rule.setContent { ConsoleOutputPane(entries) }
+        rule.onNodeWithTag("console_follow").performScrollTo().performClick().assertIsNotSelected()
+        rule.onNodeWithText("Search").performScrollTo().performClick()
+        rule.onNodeWithTag("console_search_input").performTextInput("two")
+        rule.onNodeWithText("[LOG] one").assertDoesNotExist()
+        rule.onNodeWithText("Hide Find").performScrollTo().performClick()
+        rule.onNodeWithText("[LOG] one").assertExists()
     }
 }

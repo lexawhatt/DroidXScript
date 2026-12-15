@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -63,28 +64,6 @@ import uz.droidxscript.projects.ProjectRepository
 private data class EditorHistorySnapshot(
     val text: String,
     val selection: TextRange,
-)
-
-private data class QuickSymbol(
-    val label: String,
-    val insert: String,
-    val closing: String? = null,
-)
-
-private val QUICK_SYMBOLS = listOf(
-    QuickSymbol("Tab", "  "),
-    QuickSymbol("{ }", "{", "}"),
-    QuickSymbol("( )", "(", ")"),
-    QuickSymbol("[ ]", "[", "]"),
-    QuickSymbol("=>", " => "),
-    QuickSymbol(";", ";"),
-    QuickSymbol("\"\"", "\"", "\""),
-    QuickSymbol("''", "'", "'"),
-    QuickSymbol("``", "`", "`"),
-    QuickSymbol("=", " = "),
-    QuickSymbol(".", "."),
-    QuickSymbol("await", "await "),
-    QuickSymbol("droidx.", "droidx."),
 )
 
 private const val MAX_UNDO_STEPS = 50
@@ -134,7 +113,22 @@ fun CodeEditorView(
 
     val text = fieldValue.text
     val lines = remember(text) { EditorLines(text) }
-    val highlightedLine = if (isJavaScriptFile) errorLine else null
+    var focused by remember(fileKey) { mutableStateOf(false) }
+    val analysis = rememberJsAssistance(fileKey, text, isJavaScriptFile)
+    val issues = analysis?.issues.orEmpty()
+    val highlightedLine = if (!isJavaScriptFile) null else errorLine
+        ?: issues.firstOrNull()?.let { lines.position(it.offset).first }
+    var showChecks by remember(fileKey) { mutableStateOf(false) }
+    if (showChecks) {
+        EditorChecks(issues, lines, text.length > MAX_HIGHLIGHT_CHARS, analysis == null,
+            onClose = { showChecks = false },
+            onJump = { offset ->
+                fieldValue = fieldValue.copy(selection = TextRange(offset), composition = null)
+                showChecks = false
+            },
+        )
+    }
+
     val (cursorLine, cursorCol) = lines.position(fieldValue.selection.end)
     val lineCount = lines.size
 
@@ -547,38 +541,28 @@ fun CodeEditorView(
                                 .horizontalScroll(hScroll)
                                 .widthIn(min = minAreaWidth)
                                 .heightIn(min = minViewportHeight)
-                                .testTag("editor_code_input"),
+                                .testTag("editor_code_input")
+                                .onFocusChanged { focused = it.hasFocus },
                         )
                     }
                 }
             }
         }
 
-        // Quick Symbol Accessory Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .testTag("editor_symbol_bar"),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            QUICK_SYMBOLS.forEach { sym ->
-                Surface(
-                    onClick = { insertSymbol(sym) },
-                    tonalElevation = 2.dp,
-                    shape = RoundedCornerShape(6.dp),
-                ) {
-                    Text(
-                        text = sym.label,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                    )
+        EditorAccessoryBar(
+            assistance = analysis.takeIf { focused && fieldValue.selection.collapsed && !showFindReplace },
+            cursor = fieldValue.selection.end,
+            issues = issues.size,
+            checksEnabled = isJavaScriptFile,
+            onCheck = { showChecks = true },
+            onComplete = { suggestion ->
+                if (fieldValue.text == text) {
+                    val (updated, cursor) = suggestion.apply(text)
+                    updateFromUserEdit(TextFieldValue(updated, TextRange(cursor)), applyIndent = false)
                 }
-            }
-        }
+            },
+            onSymbol = ::insertSymbol,
+        )
     }
 }
 

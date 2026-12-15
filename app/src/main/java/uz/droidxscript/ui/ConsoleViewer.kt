@@ -67,20 +67,21 @@ fun ConsoleOutputPane(
     var showSearch by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
-    val filteredEntries = remember(entries, selectedFilter, searchQuery) {
+    var followOutput by remember { mutableStateOf(true) }
+    val filteredEntries = remember(entries, selectedFilter, searchQuery, showSearch) {
         val levelTarget = selectedFilter.level
-        val q = searchQuery.trim()
+        val q = if (showSearch) searchQuery.trim() else ""
+        if (levelTarget == null && q.isEmpty()) return@remember entries
         entries.filter { entry ->
-            val levelOk = levelTarget == null || entry.level == levelTarget
-            val queryOk = q.isEmpty() || entry.message.contains(q, ignoreCase = true)
-            levelOk && queryOk
+            (levelTarget == null || entry.level == levelTarget) &&
+                (q.isEmpty() || entry.message.contains(q, ignoreCase = true))
         }
     }
 
     val listState = rememberLazyListState()
-    LaunchedEffect(filteredEntries.size) {
-        if (filteredEntries.isNotEmpty()) {
-            listState.animateScrollToItem(filteredEntries.lastIndex)
+    LaunchedEffect(followOutput, filteredEntries.size, filteredEntries.lastOrNull()?.id) {
+        if (followOutput && filteredEntries.isNotEmpty()) {
+            listState.scrollToItem(filteredEntries.lastIndex)
         }
     }
 
@@ -103,6 +104,12 @@ fun ConsoleOutputPane(
                         label = { Text(filter.label, fontSize = 11.sp) },
                     )
                 }
+                FilterChip(
+                    selected = followOutput,
+                    onClick = { followOutput = !followOutput },
+                    label = { Text("Follow", fontSize = 11.sp) },
+                    modifier = Modifier.testTag("console_follow"),
+                )
                 TextButton(
                     onClick = { showSearch = !showSearch },
                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
@@ -150,7 +157,7 @@ fun ConsoleOutputPane(
                             }
                         }
                     } else null,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().testTag("console_search_input"),
                 )
             }
         }
